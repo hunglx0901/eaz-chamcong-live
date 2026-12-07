@@ -1560,7 +1560,12 @@
       }
     }
     dups.sort(function(a,b){ return (b.a.date).localeCompare(a.a.date) || b.ov - a.ov; });
-    return { long: long, dups: dups };
+    // 3) Cảnh báo số GMV (đồng hồ lùi / nhập nghi sai) — dùng lại bộ luật đã có
+    var gw = {}; try { gw = getGmvWarnings() || {}; } catch(e){}
+    var gmv = [];
+    scoped.forEach(function(r){ if(gw[r.id] && gw[r.id].length) gmv.push({ r: r, msgs: gw[r.id] }); });
+    gmv.sort(function(a,b){ return (b.r.date + b.r.start).localeCompare(a.r.date + a.r.start); });
+    return { long: long, dups: dups, gmv: gmv };
   }
   function alShiftCell_(r){
     return '<b>'+esc(r.name)+'</b> <span class="al-pos">'+esc(r.position)+'</span><br><span class="al-sub">'+esc(r.start)+'–'+(r.open ? 'đang live' : esc(r.end))+(r.channel ? ' · '+esc(r.channel) : '')+'</span>';
@@ -1570,14 +1575,24 @@
     fillAlChannel(); fillAlPeriod();
     var d = computeAlerts_();
     var badge = $('alertsTabBadge');
-    var total = d.long.length + d.dups.length;
+    var total = d.long.length + d.dups.length + d.gmv.length;
     if(badge){ if(total){ badge.textContent = total > 99 ? '99+' : total; badge.style.display=''; } else badge.style.display='none'; }
     if(box.style.display === 'none') return;
     $('alSummary').innerHTML = [
       ['Ca dài hơn 6 tiếng', d.long.length],
       ['Trùng Host cùng kênh', d.dups.filter(function(x){return x.type==='channel';}).length],
-      ['Một người 2 ca chồng giờ', d.dups.filter(function(x){return x.type==='person';}).length]
+      ['Một người 2 ca chồng giờ', d.dups.filter(function(x){return x.type==='person';}).length],
+      ['Ca nghi sai số GMV', d.gmv.length]
     ].map(function(c){ return '<div class="stat"><div class="val">'+c[1]+'</div><div class="lbl">'+c[0]+'</div></div>'; }).join('');
+    $('alGmv').innerHTML = !d.gmv.length ? '<p class="hint">Không có ca nào nghi sai số GMV trong kỳ đã chọn. 👍</p>' :
+      '<div class="table-scroll"><table><thead><tr><th>Ngày</th><th>Nhân sự</th><th>Kênh</th><th>Giờ</th><th>GMV đầu → cuối</th><th>Nội dung cảnh báo</th></tr></thead><tbody>' +
+      d.gmv.map(function(x){
+        var r = x.r;
+        return '<tr class="al-row"><td>'+fmtDate(r.date)+'</td><td><b>'+esc(r.name)+'</b> <span class="al-pos">'+esc(r.position)+'</span></td><td>'+esc(r.channel)+'</td>' +
+          '<td>'+esc(r.start)+'–'+(r.open ? '<span class="badge-live">đang live</span>' : esc(r.end))+'</td>' +
+          '<td>'+fmtVND(r.gmvStart)+(r.open ? '' : ' → '+fmtVND(r.gmvEnd))+'</td>' +
+          '<td class="al-msg">'+x.msgs.map(function(m){ return '<div>• '+esc(m)+'</div>'; }).join('')+'</td></tr>';
+      }).join('') + '</tbody></table></div>';
     $('alLong').innerHTML = !d.long.length ? '<p class="hint">Không có ca nào dài hơn 6 tiếng trong kỳ đã chọn. 👍</p>' :
       '<div class="table-scroll"><table><thead><tr><th>Ngày</th><th>Nhân sự</th><th>Kênh</th><th>Vị trí</th><th>Giờ</th><th>Thời lượng</th></tr></thead><tbody>' +
       d.long.map(function(x){
