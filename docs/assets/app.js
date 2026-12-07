@@ -140,6 +140,7 @@
     if($('usersListCard')) $('usersListCard').style.display = '';
     // Import lịch sử: chỉ Owner
     if($('importCard')) $('importCard').style.display = (AUTH.role==='owner') ? '' : 'none';
+    if(PERM.tabs.indexOf('overview') >= 0 && AUTH.role !== 'staff') first = 'overview';
     showTab(first);
     // Form chấm công
     $('colForm').style.display = (PERM.showForm || PERM.checkInFlow) ? '' : 'none';
