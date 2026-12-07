@@ -494,3 +494,5 @@
 .al-tag { display:inline-block; padding:2px 9px; border-radius:999px; font-size:11px; font-weight:700; white-space:nowrap; }
 .al-tag-ch { background:#fdeccf; color:#b7791f; }
 .al-tag-p { background:#ffe3ec; color:#e0457f; }
+
+.al-pos { font-size:11px; font-weight:600; color:var(--muted, #8a8f98); margin-left:4px; }

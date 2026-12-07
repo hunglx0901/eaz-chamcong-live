@@ -1563,7 +1563,7 @@
     return { long: long, dups: dups };
   }
   function alShiftCell_(r){
-    return '<b>'+esc(r.name)+'</b><br><span class="al-sub">'+esc(r.start)+'–'+(r.open ? 'đang live' : esc(r.end))+(r.channel ? ' · '+esc(r.channel) : '')+'</span>';
+    return '<b>'+esc(r.name)+'</b> <span class="al-pos">'+esc(r.position)+'</span><br><span class="al-sub">'+esc(r.start)+'–'+(r.open ? 'đang live' : esc(r.end))+(r.channel ? ' · '+esc(r.channel) : '')+'</span>';
   }
   function renderAlerts(){
     var box = $('tab-alerts'); if(!box) return;
