@@ -2563,7 +2563,7 @@
     });
     var nameOpts = names.map(function(lk){ return '<option value="'+esc(byName[lk].name)+'">'; }).join('');
     var chanOpts = (state.channels||[]).map(function(c){ return '<option value="'+esc(c)+'">'+esc(c)+'</option>'; }).join('');
-    el.innerHTML = '<input type="text" class="list-search cfg-search" id="hourlySearch" placeholder="🔍 Tìm nhân viên / kênh…" autocomplete="off">'
+    el.innerHTML = cfgFilterBar_('hourlySearch','hourlyChan',state.channels||[])
       + '<div class="cfg-scroll"><div class="cfg-table cfg-grid-hourly">'
       + '<div class="cfg-row cfg-head"><span>Nhân viên / Kênh</span><span>Host (đ/giờ)</span><span>Trợ live / LA (đ/giờ)</span><span></span></div>'
       + flat.join('') + '<div class="cfg-empty cfg-noresult" style="display:none;">Không tìm thấy.</div></div></div>'
@@ -2574,7 +2574,7 @@
         + '<input type="text" inputmode="numeric" class="numfmt" id="hrAddTro" placeholder="Đơn giá Trợ live">'
         + '<button class="btn" id="hrAddBtn">Lưu</button></div></div>';
     Array.prototype.forEach.call(el.querySelectorAll('.cfg-save-hourly'), function(b){ bindCfgHourlySave(b); });
-    bindCfgSearch_('hourlySearch', el);
+    bindCfgSearch_('hourlySearch', el, 'hourlyChan');
     $('hrAddBtn').onclick = function(){
       var name = $('hrAddName').value.trim(), chan = $('hrAddChan').value;
       if(!name || !chan){ toast('Chọn tên và kênh.', true); return; }
@@ -2586,16 +2586,22 @@
     };
   }
   /** Ô tìm kiếm cho bảng cấu hình: lọc các dòng có data-s */
-  function bindCfgSearch_(inputId, root){
-    var inp = $(inputId); if(!inp) return;
-    inp.oninput = function(){
-      var q = inp.value.trim().toLowerCase(), n = 0;
+  function bindCfgSearch_(inputId, root, chanSelId){
+    var inp = $(inputId), sel = chanSelId ? $(chanSelId) : null; if(!inp) return;
+    var run = function(){
+      var q = inp.value.trim().toLowerCase(), ch = sel ? sel.value : '', n = 0;
       Array.prototype.forEach.call(root.querySelectorAll('[data-s]'), function(r){
-        var ok = !q || r.getAttribute('data-s').indexOf(q) >= 0;
+        var ok = (!q || r.getAttribute('data-s').indexOf(q) >= 0) && (!ch || r.getAttribute('data-chan') === ch);
         r.style.display = ok ? '' : 'none'; if(ok) n++;
       });
       var nr = root.querySelector('.cfg-noresult'); if(nr) nr.style.display = n ? 'none' : '';
     };
+    inp.oninput = run; if(sel) sel.onchange = run;
+  }
+  function cfgFilterBar_(searchId, selId, chans){
+    return '<div class="cfg-filterbar"><input type="text" class="list-search cfg-search" id="'+searchId+'" placeholder="🔍 Tìm nhân viên / kênh…" autocomplete="off">'
+      + '<select id="'+selId+'" class="cfg-chan-filter"><option value="">Tất cả kênh</option>'
+      + chans.map(function(c){ return '<option value="'+esc(c)+'">'+esc(c)+'</option>'; }).join('') + '</select></div>';
   }
   /** 1 dòng đơn giá (mặc định hoặc riêng theo kênh) */
   function hourlyRowHTML(name, r, code){
@@ -2666,7 +2672,7 @@
         + '<span class="cfg-acts"><button class="btn-mini cfg-save-moc">Lưu</button></span>'
         + '</div>';
     }).join('');
-    el.innerHTML = '<input type="text" class="list-search cfg-search" id="mocSearch" placeholder="🔍 Tìm nhân viên / kênh…" autocomplete="off">'
+    el.innerHTML = cfgFilterBar_('mocSearch','mocChan',chanList)
       + '<div class="cfg-scroll"><div class="cfg-table cfg-grid-moc">'
       + '<div class="cfg-row cfg-head"><span>NV / Kênh / Vai trò</span><span>Mốc GMV/h</span><span>Mốc NMV</span><span>GMV tối thiểu để nhận thưởng</span><span></span></div>'
       + (rows || '<div class="cfg-empty">Chưa có mốc nào. Thêm bên dưới.</div>')
@@ -2683,7 +2689,7 @@
           + '<input type="text" inputmode="numeric" class="numfmt" id="mocAddMin" placeholder="GMV tối thiểu (bỏ trống = không)">'
           + '<button class="btn" id="mocAddBtn">Lưu mốc</button>'
         + '</div></div>';
-    bindCfgSearch_('mocSearch', el);
+    bindCfgSearch_('mocSearch', el, 'mocChan');
     Array.prototype.forEach.call(el.querySelectorAll('.cfg-save-moc'), function(b){
       b.onclick = function(){
         var row = b.closest('.cfg-row');

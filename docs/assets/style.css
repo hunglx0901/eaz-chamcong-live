@@ -522,3 +522,7 @@
 
 .scroll-list { max-height:420px; overflow-y:auto; }
 #channelList.scroll-list { max-height:260px; }
+.cfg-filterbar { display:flex; gap:8px; }
+.cfg-filterbar .list-search { flex:1; margin-bottom:0; }
+.cfg-chan-filter { flex:0 0 190px; border:1px solid var(--line); border-radius:12px; padding:10px 12px; background:var(--field); color:var(--text); font-family:inherit; font-size:14px; }
+@media (max-width:600px){ .cfg-filterbar { flex-direction:column; } .cfg-chan-filter { flex:none; } }
