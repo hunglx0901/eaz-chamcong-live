@@ -1505,6 +1505,24 @@
       state.channels.map(function(c){ return '<option value="'+esc(c)+'">'+esc(c)+'</option>'; }).join('');
     if(sel.innerHTML !== opts){ sel.innerHTML = opts; if(state.channels.indexOf(cur)>=0) sel.value = cur; }
   }
+  // Ô chọn kỳ: thêm danh sách từng tháng có dữ liệu (chọn nhanh "Tháng 11/2026"...)
+  function fillAlPeriod(){
+    var sel = $('alPeriod'); if(!sel) return;
+    var months = {};
+    (state.records || []).forEach(function(r){ if(r.date) months[String(r.date).slice(0,7)] = 1; });
+    var list = Object.keys(months).sort().reverse();
+    var opts = '<option value="all">Tất cả thời gian</option><option value="today">Hôm nay</option><option value="week">Tuần này</option><option value="month">Tháng này</option>' +
+      list.map(function(m){ return '<option value="m:'+m+'">Tháng '+m.slice(5)+'/'+m.slice(0,4)+'</option>'; }).join('') +
+      '<option value="custom">Khoảng tuỳ chọn…</option>';
+    if(sel.getAttribute('data-sig') === opts) return;
+    var cur = sel.value || 'month';
+    sel.innerHTML = opts; sel.setAttribute('data-sig', opts);
+    sel.value = cur; if(sel.value !== cur) sel.value = 'month';
+  }
+  function alInPeriod_(date, per, from, to){
+    if(per.indexOf('m:') === 0) return String(date).slice(0,7) === per.slice(2);
+    return dateInPeriod(date, per, from, to);
+  }
   function computeAlerts_(){
     var ch = $('alChannel') ? $('alChannel').value : '';
     var per = $('alPeriod') ? $('alPeriod').value : 'month';
@@ -1513,7 +1531,7 @@
     var all = (state.records || []).filter(function(r){ return r.date && r.start && (r.open || r.end); });
     var inScope = {};
     var scoped = all.filter(function(r){
-      var ok = (!ch || r.channel === ch) && dateInPeriod(r.date, per, from, to);
+      var ok = (!ch || r.channel === ch) && alInPeriod_(r.date, per, from, to);
       if(ok) inScope[r.id] = true;
       return ok;
     });
@@ -1549,7 +1567,7 @@
   }
   function renderAlerts(){
     var box = $('tab-alerts'); if(!box) return;
-    fillAlChannel();
+    fillAlChannel(); fillAlPeriod();
     var d = computeAlerts_();
     var badge = $('alertsTabBadge');
     var total = d.long.length + d.dups.length;
