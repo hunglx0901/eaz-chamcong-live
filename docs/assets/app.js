@@ -50,9 +50,9 @@
   var editingUser = null;
 
   function computePerm(role){
-    if(role==='owner') return { tabs:['dashboard','overview','payroll','manage','users'], canAdd:false, canEdit:true, canDel:true, salaryEditable:true, manageUsers:true, usersLimited:false, manageReadonly:false, showForm:false, checkInFlow:false, lockName:false, lockChannel:false };
-    if(role==='admin') return { tabs:['dashboard','overview','payroll','manage'], canAdd:false, canEdit:false, canDel:false, salaryEditable:false, manageUsers:false, usersLimited:false, manageReadonly:true, showForm:false, checkInFlow:false, lockName:false, lockChannel:false };
-    if(role==='lead')  return { tabs:['dashboard','overview','payroll','users'], canAdd:false, canEdit:true, canDel:true, salaryEditable:true, manageUsers:true, usersLimited:true, manageReadonly:false, showForm:false, checkInFlow:false, lockName:false, lockChannel:false };
+    if(role==='owner') return { tabs:['dashboard','overview','alerts','payroll','manage','users'], canAdd:false, canEdit:true, canDel:true, salaryEditable:true, manageUsers:true, usersLimited:false, manageReadonly:false, showForm:false, checkInFlow:false, lockName:false, lockChannel:false };
+    if(role==='admin') return { tabs:['dashboard','overview','alerts','payroll','manage'], canAdd:false, canEdit:false, canDel:false, salaryEditable:false, manageUsers:false, usersLimited:false, manageReadonly:true, showForm:false, checkInFlow:false, lockName:false, lockChannel:false };
+    if(role==='lead')  return { tabs:['dashboard','overview','alerts','payroll','users'], canAdd:false, canEdit:true, canDel:true, salaryEditable:true, manageUsers:true, usersLimited:true, manageReadonly:false, showForm:false, checkInFlow:false, lockName:false, lockChannel:false };
     if(role==='staff') return { tabs:['dashboard','overview','payroll'], canAdd:false, canEdit:false, canDel:false, salaryEditable:false, manageUsers:false, usersLimited:false, manageReadonly:false, showForm:false, checkInFlow:true, lockName:true, lockChannel:true };
     return { tabs:[], canAdd:false, canEdit:false, canDel:false, salaryEditable:false, manageUsers:false, usersLimited:false, manageReadonly:false, showForm:false, checkInFlow:false, lockName:false, lockChannel:false };
   }
@@ -159,10 +159,11 @@
   function showTab(t){
     if(!t) return;
     Array.prototype.forEach.call(document.querySelectorAll('.tab'), function(b){ b.classList.toggle('active', b.getAttribute('data-tab')===t); });
-    ['dashboard','overview','payroll','manage','users'].forEach(function(name){
+    ['dashboard','overview','alerts','payroll','manage','users'].forEach(function(name){
       var el = $('tab-'+name); if(el) el.style.display = (name===t) ? '' : 'none';
     });
     if(t==='overview') renderOverviewIfStale_();
+    if(t==='alerts') renderAlerts();
     if(t==='payroll') loadPayroll();
     if(t==='users'){ if(PERM.usersLimited && usersCache.length === 0){ loadUsers(); } else { renderUsers(); } }
   }
@@ -821,7 +822,7 @@
   }
 
   /* ----------------- Render ----------------- */
-  function renderAll(){ renderSummary(); renderLiveNow(); renderApprovals(); renderMyRequests(); renderHistory(); renderBreakdown(); }
+  function renderAll(){ renderSummary(); renderLiveNow(); renderApprovals(); renderMyRequests(); renderHistory(); renderBreakdown(); try{ renderAlerts(); }catch(e){} }
 
   // ── PANEL "ĐANG LIVE" ────────────────────────────────────────────
   // Thời gian đã live tính từ giờ bắt đầu ca tới hiện tại.
@@ -1477,6 +1478,104 @@
     $('gmvOut').style.color = (d < 0) ? 'var(--accent)' : '';
   }
   function setBtnLoading(on){ $('saveBtn').classList.toggle('loading', !!on); $('saveBtn').disabled = !!on; }
+
+
+  /* ===================== CẢNH BÁO CA LIVE ===================== */
+  // Tab "Cảnh báo": (1) ca live dài hơn 6 tiếng, (2) ca Host trùng giờ.
+  function absMinOf_(date, hhmm){
+    var p = String(date).split('-');
+    return Date.UTC(Number(p[0]), Number(p[1])-1, Number(p[2]))/60000 + toMin(hhmm);
+  }
+  function nowAbsMin_(){
+    var d = new Date();
+    return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())/60000 + d.getHours()*60 + d.getMinutes();
+  }
+  function shiftSpan_(r){
+    var s = absMinOf_(r.date, r.start), e;
+    if(r.open) e = nowAbsMin_();
+    else { e = absMinOf_(r.date, r.end); if(e < s) e += 1440; }   // giờ ra = giờ vào => 0 phút (lỗi nhập liệu, lương tính 0 giờ)
+    if(e < s) e = s;
+    return [s, e];
+  }
+  function fmtDur_(min){ var h = Math.floor(min/60), m = Math.round(min%60); return h + 'h' + ('0'+m).slice(-2); }
+  function fillAlChannel(){
+    var sel = $('alChannel'); if(!sel) return;
+    var cur = sel.value;
+    var opts = '<option value="">Tất cả kênh</option>' +
+      state.channels.map(function(c){ return '<option value="'+esc(c)+'">'+esc(c)+'</option>'; }).join('');
+    if(sel.innerHTML !== opts){ sel.innerHTML = opts; if(state.channels.indexOf(cur)>=0) sel.value = cur; }
+  }
+  function computeAlerts_(){
+    var ch = $('alChannel') ? $('alChannel').value : '';
+    var per = $('alPeriod') ? $('alPeriod').value : 'month';
+    var from = $('alFrom') ? $('alFrom').value : '', to = $('alTo') ? $('alTo').value : '';
+    var minOv = Number($('alMinOverlap') ? $('alMinOverlap').value : 30) || 1;
+    var all = (state.records || []).filter(function(r){ return r.date && r.start && (r.open || r.end); });
+    var inScope = {};
+    var scoped = all.filter(function(r){
+      var ok = (!ch || r.channel === ch) && dateInPeriod(r.date, per, from, to);
+      if(ok) inScope[r.id] = true;
+      return ok;
+    });
+    // 1) Ca > 6 tiếng
+    var long = [];
+    scoped.forEach(function(r){
+      var sp = shiftSpan_(r), dur = sp[1] - sp[0];
+      if(dur > 360) long.push({ r: r, dur: dur });
+    });
+    long.sort(function(a,b){ return b.dur - a.dur; });
+    // 2) Host trùng giờ (xét cả ca ngày liền kề để bắt ca qua đêm)
+    var hosts = all.filter(function(r){ return /host/i.test(r.position); }).map(function(r){ var sp = shiftSpan_(r); return { r: r, s: sp[0], e: sp[1] }; });
+    hosts = hosts.filter(function(h){ return h.e > h.s; });
+    hosts.sort(function(a,b){ return a.s - b.s; });
+    var dups = [];
+    for(var i=0;i<hosts.length;i++){
+      for(var j=i+1;j<hosts.length && hosts[j].s < hosts[i].e;j++){
+        var A = hosts[i], B = hosts[j];
+        if(!inScope[A.r.id] && !inScope[B.r.id]) continue;
+        var ov = Math.min(A.e, B.e) - Math.max(A.s, B.s);
+        if(ov < minOv) continue;
+        var sameP = String(A.r.name).trim().toLowerCase() === String(B.r.name).trim().toLowerCase();
+        var sameC = String(A.r.channel).trim().toLowerCase() === String(B.r.channel).trim().toLowerCase();
+        if(!sameP && !sameC) continue;
+        dups.push({ a: A.r, b: B.r, ov: ov, type: sameP ? 'person' : 'channel' });
+      }
+    }
+    dups.sort(function(a,b){ return (b.a.date).localeCompare(a.a.date) || b.ov - a.ov; });
+    return { long: long, dups: dups };
+  }
+  function alShiftCell_(r){
+    return '<b>'+esc(r.name)+'</b><br><span class="al-sub">'+esc(r.start)+'–'+(r.open ? 'đang live' : esc(r.end))+(r.channel ? ' · '+esc(r.channel) : '')+'</span>';
+  }
+  function renderAlerts(){
+    var box = $('tab-alerts'); if(!box) return;
+    fillAlChannel();
+    var d = computeAlerts_();
+    var badge = $('alertsTabBadge');
+    var total = d.long.length + d.dups.length;
+    if(badge){ if(total){ badge.textContent = total > 99 ? '99+' : total; badge.style.display=''; } else badge.style.display='none'; }
+    if(box.style.display === 'none') return;
+    $('alSummary').innerHTML = [
+      ['Ca dài hơn 6 tiếng', d.long.length],
+      ['Trùng Host cùng kênh', d.dups.filter(function(x){return x.type==='channel';}).length],
+      ['Một người 2 ca chồng giờ', d.dups.filter(function(x){return x.type==='person';}).length]
+    ].map(function(c){ return '<div class="stat"><div class="val">'+c[1]+'</div><div class="lbl">'+c[0]+'</div></div>'; }).join('');
+    $('alLong').innerHTML = !d.long.length ? '<p class="hint">Không có ca nào dài hơn 6 tiếng trong kỳ đã chọn. 👍</p>' :
+      '<div class="table-scroll"><table><thead><tr><th>Ngày</th><th>Nhân sự</th><th>Kênh</th><th>Vị trí</th><th>Giờ</th><th>Thời lượng</th></tr></thead><tbody>' +
+      d.long.map(function(x){
+        var r = x.r;
+        return '<tr class="al-row"><td>'+fmtDate(r.date)+'</td><td><b>'+esc(r.name)+'</b></td><td>'+esc(r.channel)+'</td><td>'+esc(r.position)+'</td>' +
+          '<td>'+esc(r.start)+'–'+(r.open ? '<span class="badge-live">đang live</span>' : esc(r.end))+'</td>' +
+          '<td><span class="al-dur">'+fmtDur_(x.dur)+'</span>'+(r.open ? ' <span class="al-sub">(chưa check-out)</span>' : '')+'</td></tr>';
+      }).join('') + '</tbody></table></div>';
+    $('alDup').innerHTML = !d.dups.length ? '<p class="hint">Không có ca Host nào trùng giờ trong kỳ đã chọn. 👍</p>' :
+      '<div class="table-scroll"><table><thead><tr><th>Ngày</th><th>Loại</th><th>Ca 1</th><th>Ca 2</th><th>Trùng</th></tr></thead><tbody>' +
+      d.dups.map(function(x){
+        return '<tr class="al-row"><td>'+fmtDate(x.a.date)+(x.b.date !== x.a.date ? ' → '+fmtDate(x.b.date) : '')+'</td>' +
+          '<td>'+(x.type==='channel' ? '<span class="al-tag al-tag-ch">Cùng kênh</span>' : '<span class="al-tag al-tag-p">Một người 2 ca</span>')+'</td>' +
+          '<td>'+alShiftCell_(x.a)+'</td><td>'+alShiftCell_(x.b)+'</td><td><span class="al-dur">'+fmtDur_(x.ov)+'</span></td></tr>';
+      }).join('') + '</tbody></table></div>';
+  }
 
   /* ===================== TỔNG QUAN ===================== */
   function fillOvChannel(){
@@ -3686,7 +3785,7 @@
     $('f_gmvEnd').addEventListener('blur', function(e){ if(e.target.value) e.target.value = fmtVND(parseVND(e.target.value)); });
 
     // Bấm vào ô ngày/giờ là mở ngay bộ chọn (không cần bấm icon)
-    ['f_date','f_start','f_end','filterFrom','filterTo','ovFrom','ovTo','payFrom','payTo'].forEach(function(id){
+    ['f_date','f_start','f_end','filterFrom','filterTo','ovFrom','ovTo','alFrom','alTo','payFrom','payTo'].forEach(function(id){
       var el = $(id); if(!el) return;
       function open(){ try { el.showPicker(); } catch(e){} }
       el.addEventListener('focus', open);
@@ -3707,6 +3806,9 @@
     }
     bindPeriod('filterPeriod','filterFrom','filterTo', onHistFilterChange_);
     bindPeriod('ovPeriod','ovFrom','ovTo', renderOverview);
+    bindPeriod('alPeriod','alFrom','alTo', renderAlerts);
+    if($('alChannel')) $('alChannel').addEventListener('change', renderAlerts);
+    if($('alMinOverlap')) $('alMinOverlap').addEventListener('change', renderAlerts);
     if($('ovChannel')) $('ovChannel').addEventListener('change', renderOverview);
     if($('ovDayTypeFilter')) $('ovDayTypeFilter').addEventListener('change', renderOverview);
 

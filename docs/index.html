@@ -463,6 +463,7 @@
     <div class="tabs">
       <button class="tab active" data-tab="dashboard">Chấm công<span class="tab-badge" id="dashTabBadge" style="display:none;"></span></button>
       <button class="tab" data-tab="overview">Tổng quan</button>
+      <button class="tab" data-tab="alerts">Cảnh báo<span class="tab-badge" id="alertsTabBadge" style="display:none;"></span></button>
       <button class="tab" data-tab="payroll">Bảng lương</button>
       <button class="tab" data-tab="manage">Quản lý</button>
       <button class="tab" data-tab="users">Tài khoản</button>
@@ -710,6 +711,41 @@
       <div class="card" style="margin-top:20px;">
         <h2>Chi tiết nhân sự theo kênh</h2>
         <div id="ovStaff"></div>
+      </div>
+    </section>
+
+    <section id="tab-alerts" style="display:none;">
+      <div class="ov-head">
+        <h2>Cảnh báo ca live</h2>
+        <div class="period-ctrl">
+          <select id="alChannel"><option value="">Tất cả kênh</option></select>
+          <select id="alPeriod">
+            <option value="all">Tất cả thời gian</option>
+            <option value="today">Hôm nay</option>
+            <option value="week">Tuần này</option>
+            <option value="month" selected>Tháng này</option>
+            <option value="custom">Khoảng tuỳ chọn…</option>
+          </select>
+          <input type="date" id="alFrom" style="display:none" title="Từ ngày">
+          <input type="date" id="alTo" style="display:none" title="Đến ngày">
+          <select id="alMinOverlap" title="Chỉ tính trùng từ…">
+            <option value="1">Trùng từ 1 phút</option>
+            <option value="15">Trùng từ 15 phút</option>
+            <option value="30" selected>Trùng từ 30 phút</option>
+            <option value="60">Trùng từ 60 phút</option>
+          </select>
+        </div>
+      </div>
+      <div class="summary" id="alSummary"></div>
+      <div class="card" style="margin-top:20px;">
+        <div class="card-head"><h2>⏱ Ca live dài hơn 6 tiếng</h2></div>
+        <p class="hint">Gồm cả ca đang live nhưng chưa check-out mà đã quá 6 tiếng (thường là quên check-out).</p>
+        <div id="alLong"></div>
+      </div>
+      <div class="card" style="margin-top:20px;">
+        <div class="card-head"><h2>👥 Ca live trùng Host</h2></div>
+        <p class="hint">Chỉ xét vị trí Host Live. <b>Cùng kênh</b>: 2 Host khác nhau live chồng giờ trên 1 kênh. <b>Một người 2 ca</b>: cùng 1 người Host 2 ca (2 kênh hoặc cùng kênh) chồng giờ.</p>
+        <div id="alDup"></div>
       </div>
     </section>
 
