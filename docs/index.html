@@ -796,7 +796,8 @@
           </div>
           <p class="hint" style="margin:10px 0 0;">Nhân sự lương cứng có thể nhận tiền từ <b>nhiều kênh</b>, mỗi kênh 1 số riêng. Số tiền có thể thay đổi từng tháng. Thêm NV mới ở tab <b>Quản lý</b>.</p>
         </div>
-        <div id="fixedSalaryList"></div>
+        <input type="text" id="fixedSalarySearch" class="list-search" placeholder="🔍 Tìm nhân sự…" autocomplete="off">
+        <div id="fixedSalaryList" class="scroll-list"></div>
       </div>
 
       <div id="payView-config" style="display:none;">
@@ -822,7 +823,8 @@
             <input type="text" id="c_name" placeholder="Tên kênh mới" autocomplete="off">
             <button class="btn-ghost" id="addChannelBtn">Thêm</button>
           </div>
-          <div class="staff-list" id="channelList"></div>
+          <input type="text" id="channelSearch" class="list-search" placeholder="🔍 Tìm kênh…" autocomplete="off">
+          <div class="staff-list scroll-list" id="channelList"></div>
         </div>
 
         <!-- QUẢN LÝ NHÂN SỰ -->

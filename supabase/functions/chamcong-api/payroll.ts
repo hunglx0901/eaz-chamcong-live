@@ -17,7 +17,7 @@ export function buildCfg(rows: { khoa: string; gia_tri: string }[]) {
 export type PayInput = {
   cfg: Record<string, number>;
   hourly: { ten: string; kenh: string; don_gia_host: unknown; don_gia_tro: unknown }[];
-  moc: { ten: string; kenh: string; vai_tro: string; moc_gmvh: unknown; moc_nmv: unknown }[];
+  moc: { ten: string; kenh: string; vai_tro: string; moc_gmvh: unknown; moc_nmv: unknown; gmv_toi_thieu?: unknown }[];
   hoanHuy: { thang: string; ty_le: unknown }[];
   diem: { thang: string; ten: string; diem: unknown }[];
   hoTro: { thang: string; ten: string; kenh: string; so_tien: unknown; ghi_chu: string }[];
@@ -75,8 +75,8 @@ export function computeRaw(auth: Auth, month: string, d: PayInput, filterChannel
   const cfg = d.cfg;
   const hourly: Record<string, { host: number; tro: number }> = {};
   d.hourly.forEach((r) => { if (!r.ten) return; hourly[L(r.ten) + "|" + L(r.kenh)] = { host: num(r.don_gia_host), tro: num(r.don_gia_tro) }; });
-  const mocMap: Record<string, { mocGmvh: number; mocNmv: number }> = {};
-  d.moc.forEach((r) => { if (!r.ten) return; mocMap[L(r.ten) + "|" + L(r.kenh) + "|" + String(r.vai_tro)] = { mocGmvh: num(r.moc_gmvh), mocNmv: num(r.moc_nmv) }; });
+  const mocMap: Record<string, { mocGmvh: number; mocNmv: number; minGmv: number }> = {};
+  d.moc.forEach((r) => { if (!r.ten) return; mocMap[L(r.ten) + "|" + L(r.kenh) + "|" + String(r.vai_tro)] = { mocGmvh: num(r.moc_gmvh), mocNmv: num(r.moc_nmv), minGmv: num(r.gmv_toi_thieu) }; });
   let returnRate: number | null = null;
   d.hoanHuy.forEach((r) => { if (String(r.thang).slice(0, 7) === month) returnRate = num(r.ty_le) / 100; });
   if (returnRate === null) returnRate = num(cfg.hoan_huy) / 100;
@@ -145,13 +145,14 @@ export function computeRaw(auth: Auth, month: string, d: PayInput, filterChannel
     const gmvh = g.hours > 0 ? g.gmv / g.hours : 0;
     const nmv = (g.gmv / (cfg.vat || 1.08)) * (1 - returnRate!);
     const diem = diemMap[nmL] || 0;
-    const mocK = mocMap[key] || { mocGmvh: 0, mocNmv: 0 };
+    const mocK = mocMap[key] || { mocGmvh: 0, mocNmv: 0, minGmv: 0 };
     const k1 = kpi(gmvh, mocK.mocGmvh, cfg.heso_gmvh, cfg.tran_gmvh);
     const k2 = kpi(nmv, mocK.mocNmv, cfg.heso_nmv, cfg.tran_nmv);
     const k3 = kpi(diem, cfg.moc_diem, cfg.heso_diem, cfg.tran_diem);
     const tongHeSo = k1 + k2 + k3;
     const pct = (g.role === "Host" ? cfg.pct_host : cfg.pct_tro) / 100;
-    const thuong = pct * tongHeSo * nmv;
+    const khongDat = mocK.minGmv > 0 && g.gmv < mocK.minGmv;
+    const thuong = khongDat ? 0 : pct * tongHeSo * nmv;
     p.bonus += thuong;
     p.lines.push({
       channel: g.channel, role: g.role, gmv: g.gmv, hours: Math.round(g.hours * 100) / 100,
@@ -160,7 +161,7 @@ export function computeRaw(auth: Auth, month: string, d: PayInput, filterChannel
       tongHeSo: Math.round(tongHeSo * 1000) / 1000, hoursPay: Math.round(hoursPay), thuong: Math.round(thuong),
       holidayExtra: Math.round((g.holidayExtraHours || 0) * rate),
       holidayDays: Object.keys(g.holidayDays || {}).sort().map((k: string) => { const hd = g.holidayDays[k]; return { date: hd.date, mult: hd.mult, hours: Math.round(hd.hours * 100) / 100 }; }),
-      mocGmvh: mocK.mocGmvh, mocNmv: mocK.mocNmv, mocDiem: cfg.moc_diem,
+      mocGmvh: mocK.mocGmvh, mocNmv: mocK.mocNmv, minGmv: mocK.minGmv, khongDatMinGmv: khongDat, mocDiem: cfg.moc_diem,
       pctApplied: pct, hesoGmvh: cfg.heso_gmvh, tranGmvh: cfg.tran_gmvh, hesoNmv: cfg.heso_nmv, tranNmv: cfg.tran_nmv, hesoDiem: cfg.heso_diem, tranDiem: cfg.tran_diem,
     });
   });

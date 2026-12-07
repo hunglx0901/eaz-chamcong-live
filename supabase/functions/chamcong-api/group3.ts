@@ -52,7 +52,7 @@ async function loadBase() {
   const [chung, hourly, moc, hoanHuy, diem, hoTro, luongCung, probation, holidays] = await Promise.all([
     sql`select khoa, gia_tri from chamcong.thuong_chung`,
     sql`select ten, kenh, don_gia_host, don_gia_tro from chamcong.luong_gio`,
-    sql`select ten, kenh, vai_tro, moc_gmvh, moc_nmv from chamcong.thuong_moc`,
+    sql`select ten, kenh, vai_tro, moc_gmvh, moc_nmv, gmv_toi_thieu from chamcong.thuong_moc`,
     sql`select thang, ty_le from chamcong.hoan_huy`,
     sql`select thang, ten, diem from chamcong.diem_thang`,
     sql`select thang, ten, kenh, so_tien, ghi_chu from chamcong.thuong_ho_tro order by ctid`,
@@ -149,7 +149,7 @@ export async function getPayrollConfig(token: string) {
       if (!r.ten) return; const nm = String(r.ten).trim(), ch = String(r.kenh).trim();
       if (scopeNames && !scopeNames[nm.toLowerCase()]) return;
       if (scopeChannels && !scopeChannels[ch.toLowerCase()]) return;
-      moc.push({ name: nm, channel: ch, role: String(r.vai_tro), mocGmvh: num(r.moc_gmvh), mocNmv: num(r.moc_nmv) });
+      moc.push({ name: nm, channel: ch, role: String(r.vai_tro), mocGmvh: num(r.moc_gmvh), mocNmv: num(r.moc_nmv), minGmv: num(r.gmv_toi_thieu) });
     });
     const sc = await sql`select distinct regexp_replace(trim(ten),'\s+',' ','g') nm, regexp_replace(trim(kenh),'\s+',' ','g') ch from chamcong.ca_live where coalesce(trim(ten),'')<>'' and coalesce(trim(kenh),'')<>''`;
     const staffChannels: Record<string, { name: string; channels: Record<string, boolean> }> = {};
@@ -196,7 +196,7 @@ export async function deleteLuongGio(token: string, name: string, channel: strin
   } catch (e) { return fail("Lỗi xoá đơn giá: " + (e as Error).message); }
 }
 
-export async function saveThuongMoc(token: string, name: string, channel: string, role: string, mocGmvh: number, mocNmv: number) {
+export async function saveThuongMoc(token: string, name: string, channel: string, role: string, mocGmvh: number, mocNmv: number, minGmv?: number) {
   const auth = await verifyToken(token); if (!auth) return authErr();
   if (!(await canEditName(auth, name))) return denyErr();
   if (auth.role === "lead" && !leadHasChannel(auth, channel)) return denyErr();
@@ -206,9 +206,9 @@ export async function saveThuongMoc(token: string, name: string, channel: string
     if (!name || !channel) return fail("Thiếu tên hoặc kênh.");
     await sql.begin(async (tx: any) => {
       await lockTx(tx);
-      const u = await tx`update chamcong.thuong_moc set ten=${name}, kenh=${channel}, moc_gmvh=${num(mocGmvh)}, moc_nmv=${num(mocNmv)}
+      const u = await tx`update chamcong.thuong_moc set ten=${name}, kenh=${channel}, moc_gmvh=${num(mocGmvh)}, moc_nmv=${num(mocNmv)}, gmv_toi_thieu=${num(minGmv)}
         where lower(trim(ten))=${L(name)} and lower(trim(kenh))=${L(channel)} and vai_tro=${role} returning 1`;
-      if (!u.length) await tx`insert into chamcong.thuong_moc(ten,kenh,vai_tro,moc_gmvh,moc_nmv) values(${name},${channel},${role},${num(mocGmvh)},${num(mocNmv)})`;
+      if (!u.length) await tx`insert into chamcong.thuong_moc(ten,kenh,vai_tro,moc_gmvh,moc_nmv,gmv_toi_thieu) values(${name},${channel},${role},${num(mocGmvh)},${num(mocNmv)},${num(minGmv)})`;
     });
     return ok();
   } catch (e) { return fail("Lỗi lưu mốc thưởng: " + (e as Error).message); }
@@ -307,7 +307,7 @@ export async function saveMonthUpdate(token: string, month: string, ratePct: num
 async function loadBaseTx(tx: any) {
   const [chung, hourly, moc, hoanHuy, diem, hoTro, luongCung, probation, holidays] = await Promise.all([
     tx`select khoa, gia_tri from chamcong.thuong_chung`, tx`select ten, kenh, don_gia_host, don_gia_tro from chamcong.luong_gio`,
-    tx`select ten, kenh, vai_tro, moc_gmvh, moc_nmv from chamcong.thuong_moc`, tx`select thang, ty_le from chamcong.hoan_huy`,
+    tx`select ten, kenh, vai_tro, moc_gmvh, moc_nmv, gmv_toi_thieu from chamcong.thuong_moc`, tx`select thang, ty_le from chamcong.hoan_huy`,
     tx`select thang, ten, diem from chamcong.diem_thang`, tx`select thang, ten, kenh, so_tien, ghi_chu from chamcong.thuong_ho_tro order by ctid`,
     tx`select thang, ten, kenh, so_tien, ghi_chu from chamcong.luong_cung_thang order by ctid`, tx`select thang, ten, kenh, so_tien, ghi_chu from chamcong.luong_thu_viec order by ctid`,
     tx`select ngay, he_so from chamcong.ngay_le`]);

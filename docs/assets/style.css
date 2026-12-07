@@ -498,3 +498,27 @@
 .al-pos { font-size:11px; font-weight:600; color:var(--muted, #8a8f98); margin-left:4px; }
 
 .al-msg { font-size:12px; color:#b7791f; line-height:1.5; min-width:260px; }
+
+/* Bảng cấu hình cuộn + tìm kiếm */
+.cfg-scroll { max-height:420px; overflow:auto; border:1px solid var(--line); border-radius:12px; padding:0 10px 8px; margin-top:6px; }
+.cfg-scroll .cfg-row.cfg-head { position:sticky; top:0; background:var(--card, var(--bg, #fff)); z-index:2; padding:10px 2px 8px; border-bottom:1px solid var(--line); }
+.cfg-scroll .cfg-row:not(.cfg-head) { padding:5px 4px; border-radius:8px; }
+.cfg-scroll .cfg-row:not(.cfg-head):hover { background:var(--field); }
+.cfg-grid-hourly .cfg-row { grid-template-columns:1.6fr 1fr 1fr auto; }
+.cfg-grid-moc .cfg-row { grid-template-columns:1.5fr 1fr 1fr 1fr auto; }
+.cfg-acts { display:flex; gap:6px; }
+.cfg-row input { width:100%; box-sizing:border-box; border:1.5px solid var(--line); border-radius:8px; background:var(--field); color:var(--text); }
+.cfg-tag { font-size:11px; font-weight:600; padding:2px 8px; border-radius:5px; }
+.cfg-tag-def { background:#eff6ff; color:#1d4ed8; }
+.cfg-tag-own { background:#dcfce7; color:#166534; }
+.cfg-tag-bad { background:#fee2e2; color:#b91c1c; }
+.cfg-add-grid { grid-template-columns:repeat(4,1fr); }
+.pay-nomin { color:#b91c1c; font-size:11.5px; font-weight:600; }
+@media (max-width:600px){
+  .cfg-grid-hourly .cfg-row, .cfg-grid-moc .cfg-row { grid-template-columns:1fr 1fr; }
+  .cfg-add-grid { grid-template-columns:1fr; }
+  .cfg-row input[data-lbl]::placeholder { color:var(--text-faint); }
+}
+
+.scroll-list { max-height:420px; overflow-y:auto; }
+#channelList.scroll-list { max-height:260px; }
