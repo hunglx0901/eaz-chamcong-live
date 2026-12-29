@@ -678,3 +678,16 @@ body.ck-has-draft #toasts { bottom:96px; }
   .dm-acts { margin-top:14px; gap:8px; }
   .dm-acts .btn, .dm-acts .btn-ghost { padding:11px 12px; font-size:13.5px; }
 }
+
+/* ===== Ngày check-in / check-out trong form sửa ===== */
+.rq-time + .rq-time { margin-top:10px; }
+.rq-dur { margin:10px 0 0; font-size:13px; font-weight:600; color:var(--text-dim); line-height:1.5; }
+.rq-dur.bad { color:#b91c1c; }
+.rq-wrongday { margin-bottom:12px; padding:10px 12px; border-radius:10px; background:#fff4e0; color:#7a4a00; font-size:13px; line-height:1.55; }
+.rq-wrongday .btn-ghost, .dm-req .btn-ghost { margin-top:6px; padding:7px 12px; font-size:12.5px; }
+#dm_form .rq-dur { margin:0 0 12px; }
+@media (max-width:560px){ .rq-time { grid-template-columns:1fr 1fr; gap:10px; } .rq-time .field { min-width:0; } .rq-time input { padding-left:10px; padding-right:8px; min-width:0; } }
+.live-person { flex-wrap:wrap; row-gap:5px; }
+.live-person .live-meta { flex-basis:100%; }
+.live-person .sh-code { margin-left:auto; }
+@media (max-width:560px){ .modal-req .row2 { grid-template-columns:1fr 1fr; gap:10px; } .modal-req .row2 .field { min-width:0; margin-bottom:0; } .modal-req .row2 input, .modal-req .row2 select { padding-left:10px; padding-right:8px; min-width:0; } }

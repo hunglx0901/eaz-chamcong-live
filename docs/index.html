@@ -1014,10 +1014,16 @@
 
           <div class="req-modal-section">
             <div class="req-modal-section-title">Thời gian</div>
-            <div class="row2">
-              <div class="field"><label>Giờ bắt đầu</label><input type="time" id="rq_start"></div>
-              <div class="field"><label>Giờ kết thúc</label><input type="time" id="rq_end"></div>
+            <div class="rq-wrongday" id="rq_wrongDay" style="display:none;"></div>
+            <div class="row2 rq-time">
+              <div class="field"><label>Ngày check-in</label><input type="date" id="rq_date"></div>
+              <div class="field"><label>Giờ check-in</label><input type="time" id="rq_start"></div>
             </div>
+            <div class="row2 rq-time">
+              <div class="field"><label>Ngày check-out</label><input type="date" id="rq_outDate"></div>
+              <div class="field"><label>Giờ check-out</label><input type="time" id="rq_end"></div>
+            </div>
+            <div class="rq-dur" id="rq_dur"></div>
           </div>
 
           <div class="req-modal-section">
@@ -1059,11 +1065,12 @@
             <select id="dm_channel"></select>
           </div>
         </div>
-        <div class="field"><label>Ngày live</label><input type="date" id="dm_date"></div>
+        <div class="field"><label>Ngày check-in</label><input type="date" id="dm_date"></div>
         <div class="row2">
           <div class="field"><label>Bắt đầu</label><input type="time" id="dm_start"></div>
           <div class="field"><label>Kết thúc</label><input type="time" id="dm_end"></div>
         </div>
+        <div class="rq-dur" id="dm_dur"></div>
         <div class="row2">
           <div class="field"><label>GMV đầu ca (đ)</label><input type="text" id="dm_gmvStart" inputmode="numeric"></div>
           <div class="field"><label>GMV cuối ca (đ)</label><input type="text" id="dm_gmvEnd" inputmode="numeric"></div>

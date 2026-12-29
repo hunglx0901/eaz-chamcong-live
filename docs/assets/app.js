@@ -455,14 +455,17 @@
     return m;
   }
   function reqDiffHTML(q){
-    var rows = [];
+    var rows = [], dc = reqDate_(q);
+    if(dc) rows.push(diffRow_('Ngày check-in', fmtDMY_(dc.from), fmtDMY_(dc.to)));
+    var outO = outDate_(dc ? dc.from : q.date, q.startOld, q.endOld), outN = outDate_(dc ? dc.to : q.date, q.startNew, q.endNew);
+    if(outN && outO !== outN) rows.push(diffRow_('Ngày check-out', outO ? fmtDMY_(outO) : '(chưa có)', fmtDMY_(outN)));
     if(q.startNew !== q.startOld) rows.push(diffRow_('Giờ bắt đầu', q.startOld||'(chưa có)', q.startNew||'(chưa có)'));
     if(q.endNew !== q.endOld) rows.push(diffRow_('Giờ kết thúc', q.endOld||'(chưa có)', q.endNew));
     if(q.positionNew && q.positionNew !== q.positionOld) rows.push(diffRow_('Vị trí', q.positionOld||'(chưa có)', q.positionNew));
     if(q.channelNew && q.channelNew !== q.channelOld) rows.push(diffRow_('Kênh', q.channelOld||'(chưa có)', q.channelNew));
     if(q.gmvStartNew !== q.gmvStartOld) rows.push(diffRow_('GMV đầu ca', fmtVND(q.gmvStartOld)+'đ', fmtVND(q.gmvStartNew)+'đ'));
     if(q.gmvEndNew !== q.gmvEndOld) rows.push(diffRow_('GMV cuối ca', fmtVND(q.gmvEndOld)+'đ', fmtVND(q.gmvEndNew)+'đ'));
-    if(q.noteNew !== q.noteOld) rows.push(diffRow_('Ghi chú', q.noteOld||'(trống)', q.noteNew||'(trống)'));
+    if(q.noteNew !== q.noteOld && noteText_(q.noteNew) !== noteText_(q.noteOld)) rows.push(diffRow_('Ghi chú', noteText_(q.noteOld)||'(trống)', noteText_(q.noteNew)||'(trống)'));
     if(!rows.length) return '<div class="req-diff"><div class="req-diff-empty">Không có thay đổi nào được ghi nhận.</div></div>';
     return '<div class="req-changes-title">Thay đổi đề xuất</div><div class="req-diff">'+rows.join('')+'</div>';
   }
@@ -472,6 +475,9 @@
       + '<span class="req-arrow">→</span>'
       + '<span class="req-new">'+esc(newV)+'</span></div>';
   }
+
+  /** Ca qua đêm: ghi rõ ngày check-out sau giờ ra. */
+  function nextDay_(date, start, end){ return (start && end && toMin(end) < toMin(start)) ? ' <span class="plus1d" title="Check-out ngày hôm sau">('+fmtDate(addDays_(date,1))+')</span>' : ''; }
 
   /** Hiển thị đầy đủ thông tin ca live hiện tại (trước khi duyệt), để người duyệt thấy toàn bộ bối cảnh
    *  chứ không chỉ riêng trường bị thay đổi. Dùng data q.shift (join sẵn từ backend listRequests). */
@@ -487,7 +493,7 @@
         + '<div><span class="k">Ngày</span><span class="v">'+esc(fmtDate(s.date))+'</span></div>'
         + '<div><span class="k">Vị trí</span><span class="v">'+esc(s.position)+'</span></div>'
         + '<div><span class="k">Kênh</span><span class="v">'+esc(s.channel)+'</span></div>'
-        + '<div><span class="k">Giờ live</span><span class="v">'+esc(s.start)+' – '+esc(s.end||'(đang live)')+'</span></div>'
+        + '<div><span class="k">Giờ live</span><span class="v">'+esc(s.start)+' – '+esc(s.end||'(đang live)')+nextDay_(s.date, s.start, s.end)+'</span></div>'
         + '<div><span class="k">GMV đầu ca</span><span class="v">'+fmtVND(s.gmvStart)+'đ</span></div>'
         + '<div><span class="k">GMV cuối ca</span><span class="v">'+fmtVND(s.gmvEnd)+'đ</span></div>'
         + noteRow
@@ -583,14 +589,11 @@
         return;
       }
       var id = ids[i++];
-      google.script.run
-        .withSuccessHandler(function(res){
+      approveOne_(id, function(res){
           if(authGate(res)) { overlay(false); return; }
           if(res && res.success) okCount++; else failCount++;
           next();
-        })
-        .withFailureHandler(function(){ failCount++; next(); })
-        .approveRequest(AUTH.token, id);
+        }, function(){ failCount++; next(); });
     }
     next();
   }
@@ -615,16 +618,27 @@
     }).join('');
   }
 
+  /** Duyệt 1 yêu cầu. Có đổi ngày thì đổi ngày của ca trước; đổi không được thì dừng, yêu cầu vẫn chờ duyệt. */
+  function approveOne_(id, okFn, errFn){
+    var q = (state.requests||[]).filter(function(x){ return x.id===id; })[0], dc = reqDate_(q), s = q && q.shift;
+    var approve = function(){ google.script.run.withSuccessHandler(okFn).withFailureHandler(errFn).approveRequest(AUTH.token, id); };
+    if(!dc || !s || s.date === dc.to){ approve(); return; }
+    google.script.run.withSuccessHandler(function(res){
+      if(!res || !res.success){ okFn(res || { success:false }); return; }
+      approve();
+    }).withFailureHandler(errFn).updateShift(AUTH.token, q.shiftId, { date:dc.to, name:s.name, position:s.position, channel:s.channel, start:q.startNew||s.start, end:q.endNew||s.end, gmvStart:q.gmvStartNew, gmvEnd:q.gmvEndNew, note:s.note });
+  }
   function approveReq(id){
-    confirmDialog('Duyệt yêu cầu này? Dữ liệu ca sẽ được cập nhật.', function(){
+    var dc = reqDate_((state.requests||[]).filter(function(x){ return x.id===id; })[0]);
+    confirmDialog('Duyệt yêu cầu này? Dữ liệu ca sẽ được cập nhật.'+(dc ? '\nCa sẽ chuyển từ ngày '+fmtDMY_(dc.from)+' sang ngày '+fmtDMY_(dc.to)+'.' : ''), function(){
       overlay(true);
-      google.script.run.withSuccessHandler(function(res){
+      approveOne_(id, function(res){
         overlay(false);
         if(authGate(res)) return;
-        if(!res || !res.success){ toast((res && res.error) || 'Duyệt thất bại.', true); return; }
+        if(!res || !res.success){ toast((res && res.error) || 'Duyệt thất bại.', true); if(dc) loadShifts(); return; }
         toast('Đã duyệt yêu cầu.');
         loadShifts();
-      }).withFailureHandler(onFailure).approveRequest(AUTH.token, id);
+      }, function(err){ onFailure(err); if(dc) loadShifts(); });
     });
   }
   var _rejectId = null;
@@ -651,6 +665,47 @@
   }
 
   // Mở form yêu cầu sửa (Nhân viên)
+  /* ----- Ngày check-in / check-out -----
+   * Hệ thống chỉ lưu NGÀY CHECK-IN; ngày check-out tự suy ra: giờ ra nhỏ hơn giờ vào thì là ngày hôm sau. */
+  function addDays_(iso, n){ var d = new Date(String(iso).slice(0,10)+'T00:00:00Z'); if(isNaN(d.getTime())) return ''; d.setUTCDate(d.getUTCDate()+n); return d.toISOString().slice(0,10); }
+  function outDate_(date, start, end){ return (date && start && end) ? addDays_(date, toMin(end) < toMin(start) ? 1 : 0) : ''; }
+  function fmtDMY_(iso){ var p = String(iso).slice(0,10).split('-'); return p.length===3 ? p[2]+'/'+p[1]+'/'+p[0] : ''; }
+  function todayVN_(){ return new Date(Date.now()+7*3600000).toISOString().slice(0,10); }
+  /** Check-in 23:46–23:59 được làm tròn thành 00:00 nhưng ngày vẫn ghi ngày cũ -> trả về ngày đúng, '' nếu ca bình thường. */
+  function wrongDay_(r){
+    var c = String((r && r.createdAt)||''); if(!r || r.start !== '00:00' || c.slice(0,10) !== r.date) return '';
+    return toMin(c.slice(11,16)) > 1425 ? addDays_(r.date, 1) : '';
+  }
+  /* Bảng yêu cầu chưa có cột ngày, nên yêu cầu đổi ngày đi kèm trong ghi chú theo mẫu cố định bên dưới; khi duyệt, hệ thống đọc mẫu này để đổi ngày của ca. */
+  var RE_DOI_NGAY = /^\[Đổi ngày ca: (\d{2})\/(\d{2})\/(\d{4}) → (\d{2})\/(\d{2})\/(\d{4})\]\s*/;
+  function noteText_(s){ return String(s||'').replace(RE_DOI_NGAY, ''); }
+  function reqDate_(q){
+    if(!q || q.noteNew === q.noteOld) return null;
+    var m = String(q.noteNew||'').match(RE_DOI_NGAY); if(!m) return null;
+    var x = { from: m[3]+'-'+m[2]+'-'+m[1], to: m[6]+'-'+m[5]+'-'+m[4] };
+    return (addDays_(x.to,0) === x.to && x.from !== x.to) ? x : null;
+  }
+
+  var _rqOutTouched = false;
+  function rqTimes_(){
+    var x = { date:$('rq_date').value, start:$('rq_start').value, outDate:$('rq_outDate').value, end:$('rq_end').value, err:'', min:null };
+    if(!x.date || !x.start){ x.err = 'Nhập ngày và giờ check-in.'; return x; }
+    if(!x.end){ x.err = 'Nhập giờ check-out.'; return x; }
+    if(!x.outDate){ x.err = 'Nhập ngày check-out.'; return x; }
+    x.min = Math.round((Date.parse(x.outDate+'T00:00:00Z') - Date.parse(x.date+'T00:00:00Z'))/60000) + toMin(x.end) - toMin(x.start);
+    if(x.date > todayVN_()) x.err = 'Ngày check-in không được ở tương lai.';
+    else if(x.min < 0) x.err = 'Check-out đang trước check-in. Kiểm tra lại ngày và giờ.';
+    else if(x.min >= 1440) x.err = 'Ca đang dài '+fmtDur(x.min/60)+'. Nếu cả ca làm trong ngày '+fmtDate(x.outDate)+' thì đổi cả ngày check-in.';
+    return x;
+  }
+  function rqRefresh_(e){
+    var id = e && e.target ? e.target.id : '';
+    if(id === 'rq_outDate') _rqOutTouched = !!$('rq_outDate').value;
+    else if(!_rqOutTouched) $('rq_outDate').value = outDate_($('rq_date').value, $('rq_start').value, $('rq_end').value);
+    var x = rqTimes_(), el = $('rq_dur');
+    el.className = 'rq-dur' + (x.err ? ' bad' : '');
+    el.textContent = x.err || ('Thời lượng ca: '+fmtDur(x.min/60)+(x.outDate !== x.date ? ' · qua đêm, check-out ngày '+fmtDate(x.outDate) : ''));
+  }
   function openReqForm(shiftId){
     var r = state.records.filter(function(x){ return x.id===shiftId; })[0];
     if(!r){ toast('Không tìm thấy ca.', true); return; }
@@ -667,16 +722,32 @@
         $('rq_channel').value = r.channel;
       }
     }
-    if($('rq_start')) $('rq_start').value = r.start || '';
+    $('rq_date').value = r.date; $('rq_date').max = todayVN_();
+    $('rq_start').value = r.start || '';
     $('rq_end').value = r.open ? '' : (r.end||'');
+    $('rq_outDate').value = r.open ? '' : outDate_(r.date, r.start, r.end); _rqOutTouched = false;
+    var wd = wrongDay_(r);
+    $('rq_wrongDay').style.display = wd ? '' : 'none';
+    if(wd){
+      $('rq_wrongDay').innerHTML = 'Bạn check-in lúc '+esc(String(r.createdAt).slice(11,16))+' ngày '+fmtDate(r.date)+', giờ vào được làm tròn thành 00:00 nên ca này phải là ngày <b>'+fmtDate(wd)+'</b>. <button type="button" class="btn-ghost" id="rq_fixDay">Đổi sang ngày '+fmtDate(wd)+'</button>';
+      $('rq_fixDay').onclick = function(){ $('rq_date').value = wd; _rqOutTouched = false; rqRefresh_(); };
+    }
     $('rq_gmvStart').value = r.gmvStart ? fmtVND(r.gmvStart) : '';
     $('rq_gmvEnd').value = r.gmvEnd ? fmtVND(r.gmvEnd) : '';
-    $('rq_note').value = r.note || '';
+    $('rq_note').value = noteText_(r.note);
+    rqRefresh_();
     $('reqModal').style.display = 'flex';
   }
   function closeReqForm(){ $('reqModal').style.display='none'; }
   function submitReqForm(){
-    var shiftId = $('rq_shiftId').value;
+    var shiftId = $('rq_shiftId').value, r = findShift_(shiftId), t = rqTimes_();
+    if(!r){ toast('Không tìm thấy ca.', true); return; }
+    if(t.err){ toast(t.err, true); return; }
+    var note = $('rq_note').value.trim(), oldNote = r.note || '';
+    if(t.date !== r.date){
+      note = ('[Đổi ngày ca: '+fmtDMY_(r.date)+' → '+fmtDMY_(t.date)+'] '+note).trim();
+      if(note === oldNote) note += ' (gửi lại)';
+    } else if(note === noteText_(oldNote).trim()) note = oldNote; // không đụng vào ghi chú
     var payload = {
       position: $('rq_position') ? $('rq_position').value : '',
       channel: $('rq_channel') ? $('rq_channel').value : '',
@@ -684,7 +755,7 @@
       end: $('rq_end').value.trim(),
       gmvStart: parseVND($('rq_gmvStart').value),
       gmvEnd: parseVND($('rq_gmvEnd').value),
-      note: $('rq_note').value
+      note: note
     };
     $('rq_submit').disabled = true;
     google.script.run.withSuccessHandler(function(res){
@@ -857,10 +928,12 @@
     var ed = PERM.canEdit, q = pendReqOf_(id), gw = AUTH.role !== 'staff' ? getGmvWarnings()[id] : null;
     $('dm_title').textContent = 'Ca #'+shiftCode(id);
     $('dm_info').innerHTML = '<b>'+esc(r.name)+'</b> <span class="pill '+(r.position==='Host Live'?'host':'la')+'">'+esc(r.position)+'</span>'
-      + '<div class="dm-sub">'+esc(r.channel)+' · '+fmtDateLong(r.date)+' · '+esc(r.start)+'–'+(r.open?'<span class="badge-live">đang live</span>':esc(r.end)+' · '+fmtDur(r.hours)+' · GMV ca '+fmtVND(r.gmv)+'đ')+(r.createdAt?'<br>Check-in lúc '+esc(r.createdAt):'')+'</div>'
+      + '<div class="dm-sub">'+esc(r.channel)+' · '+fmtDateLong(r.date)+' · '+esc(r.start)+'–'+(r.open?'<span class="badge-live">đang live</span>':esc(r.end)+nextDay_(r.date, r.start, r.end)+' · '+fmtDur(r.hours)+' · GMV ca '+fmtVND(r.gmv)+'đ')+(r.createdAt?'<br>Check-in lúc '+esc(r.createdAt):'')+'</div>'
       + (r.note && !ed ? '<div class="dm-sub">Ghi chú: '+esc(r.note)+'</div>' : '');
-    $('dm_alert').innerHTML = (q ? '<div class="dm-req">⏳ Đang có yêu cầu sửa của '+esc(q.requester)+(wantsDelete_(q)?': <b>xin xoá ca</b>':'')+(q.noteNew!==q.noteOld?' ("'+esc(q.noteNew)+'")':'')+'</div>' : '')
+    $('dm_alert').innerHTML = (q ? '<div class="dm-req">⏳ Đang có yêu cầu sửa của '+esc(q.requester)+(wantsDelete_(q)?': <b>xin xoá ca</b>':'')+(reqDate_(q)?': <b>đổi sang ngày '+fmtDate(reqDate_(q).to)+'</b>':'')+(q.noteNew!==q.noteOld && noteText_(q.noteNew)?' ("'+esc(noteText_(q.noteNew))+'")':'')+'</div>' : '')
       + (gw ? '<div class="gmv-warn"><b>⚠ Kiểm tra số GMV</b><ul>'+gw.map(function(m){ return '<li>'+esc(m)+'</li>'; }).join('')+'</ul></div>' : '');
+    var wd = wrongDay_(r); if(wd) $('dm_alert').innerHTML += '<div class="dm-req">Check-in lúc '+esc(String(r.createdAt).slice(11,16))+' ngày '+fmtDate(r.date)+', giờ vào làm tròn thành 00:00 nên ca này phải là ngày <b>'+fmtDate(wd)+'</b>.'+(ed?' <button type="button" class="btn-ghost" id="dm_fixDay">Đổi sang ngày '+fmtDate(wd)+'</button>':'')+'</div>';
+    if($('dm_fixDay')) $('dm_fixDay').onclick = function(){ $('dm_date').value = wd; dmDur_(); toast('Đã điền ngày '+fmtDate(wd)+'. Bấm Lưu thay đổi để áp dụng.'); };
     $('dm_form').style.display = ed ? '' : 'none';
     if(ed){
       $('dm_channel').innerHTML = (state.channels.indexOf(r.channel)<0 ? [r.channel] : []).concat(state.channels).map(function(c){ return '<option value="'+esc(c)+'">'+esc(c)+'</option>'; }).join('');
@@ -868,10 +941,15 @@
       var old = !r.gmvStart && !r.gmvEnd; // ca cũ chỉ có GMV tổng
       $('dm_gmvStart').value = fmtVND(old ? 0 : r.gmvStart); $('dm_gmvEnd').value = r.open ? '' : fmtVND(old ? r.gmv : r.gmvEnd); $('dm_note').value = r.note || '';
     }
+    if(ed) dmDur_();
     $('dm_save').style.display = ed ? '' : 'none';
     $('dm_del').style.display = PERM.canDel ? '' : 'none';
     $('dm_photo').style.display = (r.hasStartPhoto || r.hasEndPhoto) ? '' : 'none';
     $('shiftModal').style.display = 'flex';
+  }
+  function dmDur_(){
+    var d = $('dm_date').value, s = $('dm_start').value, e = $('dm_end').value, el = $('dm_dur');
+    el.textContent = (d && s && e) ? 'Thời lượng ca: '+fmtDur(calcHours(s, e))+(toMin(e) < toMin(s) ? ' · qua đêm, check-out ngày '+fmtDate(addDays_(d,1)) : ' · check-out cùng ngày') : '';
   }
   function closeShiftCard(){ $('shiftModal').style.display = 'none'; _shiftOpen = null; }
   function saveShiftCard(){
@@ -995,7 +1073,7 @@
     var posCls = (r.position==='Host Live') ? 'host' : 'la';
     var timeCell = r.open
       ? esc(startD)+' – <span class="badge-live">đang live</span>'
-      : esc(startD)+' – '+esc(endD)+(toMin(endD)<toMin(startD)?' <span class="plus1d">+1d</span>':'');
+      : esc(startD)+' – '+esc(endD)+nextDay_(r.date, startD, endD);
     var photoBtn = (r.hasStartPhoto || r.hasEndPhoto)
       ? '<button class="act" title="Xem ảnh chấm công" data-photo="'+r.id+'" data-ps="'+(r.hasStartPhoto?1:0)+'" data-pe="'+(r.hasEndPhoto?1:0)+'">📷</button>' : '';
     var acts = (showActions && PERM.canEdit ? '<button class="act" title="Sửa" data-edit="'+r.id+'">✎</button>' : '')
@@ -4499,6 +4577,8 @@
     if($('confirmModal')) $('confirmModal').addEventListener('click', function(e){ if(e.target === $('confirmModal')) closeConfirm(); });
     if($('photoModal')) $('photoModal').addEventListener('click', function(e){ if(e.target === $('photoModal')) $('photoModal').style.display = 'none'; });
     if($('rq_submit')) $('rq_submit').addEventListener('click', submitReqForm);
+    ['rq_date','rq_start','rq_outDate','rq_end'].forEach(function(id){ $(id).addEventListener('input', rqRefresh_); $(id).addEventListener('change', rqRefresh_); });
+    ['dm_date','dm_start','dm_end'].forEach(function(id){ $(id).addEventListener('input', dmDur_); $(id).addEventListener('change', dmDur_); });
     if($('rq_gmvStart')) $('rq_gmvStart').addEventListener('blur', function(e){ if(e.target.value) e.target.value = fmtVND(parseVND(e.target.value)); });
     if($('rq_gmvEnd')) $('rq_gmvEnd').addEventListener('blur', function(e){ if(e.target.value) e.target.value = fmtVND(parseVND(e.target.value)); });
     if($('rq_cancel')) $('rq_cancel').addEventListener('click', closeReqForm);
