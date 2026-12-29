@@ -361,7 +361,7 @@
         state.staff = res.data || [];
         state.staffFull = res.full || state.staff.map(function(n){ return {name:n, code:''}; });
         renderStaffList();
-        if($('tab-payroll') && $('tab-payroll').style.display!=='none' && typeof renderCfgHourly==='function'){ renderCfgHourly(); renderCfgMoc(); }
+        if($('tab-payroll') && $('tab-payroll').style.display!=='none' && typeof renderCfgKenh==='function') renderCfgKenh();
         renderNameOptions();
         if(PERM.manageUsers) refreshUserFormOptions();
       })
@@ -427,7 +427,7 @@
         renderAll();
         if(PERM.checkInFlow) renderCheckCard();
         if($('tab-overview').style.display !== 'none') renderOverview();
-        if($('tab-payroll').style.display !== 'none') calcPayroll();
+        if($('tab-payroll').style.display !== 'none'){ calcPayroll(); renderCfgKenh(); }
         loadRequests();
       })
       .withFailureHandler(onFailure)
@@ -1894,7 +1894,7 @@
     if($('payView-probation')) $('payView-probation').style.display = (v==='probation') ? '' : 'none';
     if(v==='fixed' && AUTH.role==='owner') renderFixedSalaryMonth();
     if(v==='probation' && AUTH.role==='owner') renderProbationEditor();
-    if(v==='config' && AUTH.role==='owner') renderHolidayList();
+    if(v==='config'){ if($('ckNav')) $('ckNav').style.display = AUTH.role==='owner' ? '' : 'none'; setCkPane('kenh'); renderCfgKenh(true); if(AUTH.role==='owner') renderHolidayList(); }
   }
 
   /* ===================== NGÀY LỄ — NHÂN LƯƠNG GIỜ (tab Cấu hình, chỉ Owner) =====================
@@ -1903,7 +1903,7 @@
   var HOL_STYLE = 'padding:8px 10px;border-radius:8px;border:1.5px solid var(--line);background:var(--field);color:var(--text);box-sizing:border-box;';
   function ensureHolidayCard_(){
     if($('holidayCard')) return;
-    var cfg = $('payView-config'); if(!cfg) return;
+    var cfg = $('ckPane-le'); if(!cfg) return;
     cfg.insertAdjacentHTML('beforeend',
       '<div class="card" id="holidayCard" style="display:none">'
       + '<div class="card-head"><h2>🎉 Ngày lễ — nhân lương giờ</h2></div>'
@@ -2094,7 +2094,7 @@
       // FIX: Lưu scopeNames + scopeChannels để Lead filter đúng nhân sự / kênh trong phạm vi mình
       state.payCfg = { chung:res.chung||{}, hourly:res.hourly||[], moc:res.moc||[], scopeNames:res.scopeNames||null, scopeChannels:res.scopeChannels||null };
       state.payCfgAt = Date.now();
-      renderCfgHourly(); renderCfgMoc(); renderCfgChung();
+      renderCfgKenh(); renderCfgChung(); renderCkWarn();
       if(then) then();
     }).withFailureHandler(function(e){ toast('Lỗi cấu hình lương: '+((e&&e.message)||e), true); if(then) then(); }).getPayrollConfig(AUTH.token);
   }
@@ -2142,6 +2142,7 @@
     applyPrevSummary_(d.prevMonth, d.prevData);
     renderPayLockUI();
     renderPayResult();
+    renderCkWarn();
   }
 
   /** Tính lương tháng này + tháng trước trong 1 lượt gọi (computePayrollWithPrev).
@@ -2187,7 +2188,8 @@
   function lockPayrollMonthUI(){
     var month = $('payMonth') ? $('payMonth').value : ''; if(!month) return;
     var note = prompt('Ghi chú khi chốt lương (không bắt buộc):') || '';
-    confirmDialog('Chốt lương tháng '+month+'?\n\nSau khi chốt, kết quả được LƯU CỐ ĐỊNH (snapshot) — Lead/nhân viên không sửa điểm, thưởng hỗ trợ được nữa. Bạn (Owner) vẫn sửa được, hệ thống sẽ tự cập nhật lại.', function(){
+    var missN = ckMissingByChan_(month).reduce(function(s,x){ return s+x.n; }, 0);
+    confirmDialog((missN ? '⚠ Còn '+missN+' dòng nhân viên thiếu mốc thưởng hoặc đơn giá, lương thưởng của họ đang bị tính thiếu.\n\n' : '')+'Chốt lương tháng '+month+'?\n\nSau khi chốt, kết quả được LƯU CỐ ĐỊNH (snapshot) — Lead/nhân viên không sửa điểm, thưởng hỗ trợ được nữa. Bạn (Owner) vẫn sửa được, hệ thống sẽ tự cập nhật lại.', function(){
       overlay(true);
       google.script.run.withSuccessHandler(function(res){
         overlay(false);
@@ -2509,207 +2511,333 @@
     fetchPrevMonthSummary(month, function(){ prevDone = true; finishIfReady(); });
   }
 
-  function renderCfgHourly(){
-    var el = $('cfgHourly'); if(!el) return;
-    var cfg = state.payCfg||{};
-    var hourlyList = cfg.hourly||[];
-    var scope = cfg.scopeNames; // null = tất cả (owner) | mảng tên (lead, đã lowercase)
-    var scopeSet = null;
-    if(scope){ scopeSet = {}; scope.forEach(function(n){ scopeSet[String(n).toLowerCase()] = true; }); }
-
-    // Mã NV theo tên (để hiện cạnh tên nhân viên)
-    var codeByName = {};
-    (state.staffFull||[]).forEach(function(s){ if(s.code) codeByName[s.name.toLowerCase()] = s.code; });
-
-    // Gom TẤT CẢ dòng đơn giá theo tên — mỗi người có thể có nhiều dòng:
-    // 1 dòng "mặc định" (kênh rỗng, áp dụng mọi kênh chưa có giá riêng) + N dòng riêng theo từng kênh.
-    var byName = {}; // nameLower -> {name, rows:[{channel,host,tro}]}
-    hourlyList.forEach(function(h){
-      var lk = h.name.toLowerCase();
-      if(scopeSet && !scopeSet[lk]) return;
-      if(!byName[lk]) byName[lk] = { name: h.name, rows: [] };
-      byName[lk].rows.push({ channel: h.channel||'', host: h.host||0, tro: h.tro||0 });
-    });
-    // Đảm bảo mọi nhân viên trong phạm vi đều có sẵn dòng mặc định để chỉnh (kể cả khi chưa từng nhập giá)
-    (state.staffFull||[]).forEach(function(s){
-      var lk = s.name.toLowerCase();
-      if(scopeSet && !scopeSet[lk]) return;
-      if(!byName[lk]) byName[lk] = { name: s.name, rows: [] };
-      var hasDefault = byName[lk].rows.some(function(r){ return !r.channel; });
-      if(!hasDefault) byName[lk].rows.unshift({ channel:'', host:0, tro:0 });
-    });
-
-    // Tần suất kênh mỗi người đã live (để sắp xếp dòng riêng theo mức độ liên quan)
-    var chanByStaff = {};
+  /* ===================== CẤU HÌNH LƯƠNG THEO KÊNH =====================
+   * 1 màn hình duy nhất: chọn kênh -> thấy ngay ai đang live mà thiếu mốc/đơn giá -> điền -> lưu 1 lần.
+   * Mỗi dòng = Nhân viên × Kênh × Vai trò. Thay đổi được giữ nháp (CK.draft) tới khi bấm Lưu, kể cả khi đổi kênh.
+   * Khoá nháp: 'moc|tên|kênh|vai trò|g/n/m' và 'gio|tên|kênh hoặc rỗng (chung)|vai trò'. */
+  var CK = { chan:'', month:'', q:'', draft:{}, sel:{}, sep:{}, extra:[], idle:false, saving:false };
+  function ckL_(s){ return String(s==null?'':s).trim().toLowerCase(); }
+  function ckRole_(pos){ return pos === 'Host Live' ? 'Host' : 'Tro'; }
+  function ckRoleName_(role){ return role === 'Host' ? 'Host' : 'Trợ live'; }
+  function ckMonth_(){ return CK.month || ($('payMonth') && $('payMonth').value) || curMonthStr(); }
+  function ckMoc_(name, chan, role){
+    var ln = ckL_(name), lc = ckL_(chan);
+    return ((state.payCfg||{}).moc||[]).filter(function(m){ return ckL_(m.name)===ln && ckL_(m.channel)===lc && m.role===role; })[0] || null;
+  }
+  function ckRateRow_(name, chan){
+    var ln = ckL_(name), lc = ckL_(chan);
+    return ((state.payCfg||{}).hourly||[]).filter(function(h){ return ckL_(h.name)===ln && ckL_(h.channel)===lc; })[0] || null;
+  }
+  /** Đơn giá đang áp dụng: giá riêng của kênh nếu có, không thì giá chung. */
+  function ckRate_(name, chan){
+    var own = ckRateRow_(name, chan), def = ckRateRow_(name, ''), sep = !!CK.sep[ckL_(name)+'|'+chan];
+    var src = own || def || { host:0, tro:0 };
+    return { scope:(own || sep) ? chan : '', saved:!!own, host:Number(src.host)||0, tro:Number(src.tro)||0 };
+  }
+  /** Gom ca đã đóng trong tháng theo Kênh × Nhân viên × Vai trò (đúng cách máy chủ gom khi tính lương). */
+  function ckStats_(month){
+    var out = {};
     (state.records||[]).forEach(function(r){
-      var k = String(r.name||'').toLowerCase();
-      if(!k || !r.channel) return;
-      if(!chanByStaff[k]) chanByStaff[k] = {};
-      chanByStaff[k][r.channel] = (chanByStaff[k][r.channel]||0) + 1;
+      if(r.open || !r.name || String(r.date).slice(0,7) !== month) return;
+      var role = ckRole_(r.position), k = ckL_(r.name)+'|'+ckL_(r.channel)+'|'+role;
+      var o = out[k] || (out[k] = { name:r.name, chan:r.channel, role:role, hours:0, gmv:0, shifts:0 });
+      o.hours += Number(r.hours)||0; o.gmv += Number(r.gmv)||0; o.shifts++;
     });
-
-    var names = Object.keys(byName).sort(function(a,b){ return byName[a].name.localeCompare(byName[b].name,'vi'); });
-    if(!names.length){ el.innerHTML = '<div class="cfg-empty">Chưa có nhân viên nào trong phạm vi của bạn.</div>'; return; }
-
-    var flat = [];
-    names.forEach(function(lk){
-      var person = byName[lk];
-      person.rows.slice().sort(function(a,b){
-        if(!a.channel && b.channel) return -1;
-        if(a.channel && !b.channel) return 1;
-        var ca = (chanByStaff[lk]&&chanByStaff[lk][a.channel])||0;
-        var cb = (chanByStaff[lk]&&chanByStaff[lk][b.channel])||0;
-        return cb - ca;
-      }).forEach(function(r){ flat.push(hourlyRowHTML(person.name, r, codeByName[lk])); });
+    return out;
+  }
+  function ckChans_(){
+    var sc = (state.payCfg||{}).scopeChannels;
+    return (state.channels||[]).filter(function(c){ return !sc || sc.indexOf(c.toLowerCase())>=0; });
+  }
+  function ckHasMoc_(chan){ return ((state.payCfg||{}).moc||[]).some(function(m){ return ckL_(m.channel)===ckL_(chan) && (m.mocGmvh>0 || m.mocNmv>0); }); }
+  /** Dòng này đang thiếu gì (theo dữ liệu ĐÃ LƯU, để dòng không nhảy chỗ khi đang gõ). */
+  function ckMissing_(r){
+    if(!(r.hours > 0)) return [];
+    var miss = [], m = ckMoc_(r.name, r.chan, r.role), rate = ckRate_(r.name, r.chan);
+    if(!(rate[r.role==='Host'?'host':'tro'] > 0)) miss.push('đơn giá');
+    if(ckHasMoc_(r.chan) && !(m && m.mocGmvh>0 && m.mocNmv>0)) miss.push(m && (m.mocGmvh>0 || m.mocNmv>0) ? (m.mocGmvh>0?'mốc NMV':'mốc GMV/h') : 'mốc thưởng');
+    return miss;
+  }
+  function ckRows_(chan, month){
+    var stats = ckStats_(month), rows = [], seen = {}, lc = ckL_(chan);
+    function push(r){ var k = ckL_(r.name)+'|'+r.role; if(seen[k]) return; seen[k] = 1; r.chan = chan; r.miss = ckMissing_(r); rows.push(r); }
+    CK.extra.forEach(function(x){ if(x.chan===chan){ var s = stats[ckL_(x.name)+'|'+lc+'|'+x.role]; push({ name:x.name, role:x.role, hours:s?s.hours:0, gmv:s?s.gmv:0, shifts:s?s.shifts:0, added:true }); } });
+    Object.keys(stats).forEach(function(k){ var s = stats[k]; if(ckL_(s.chan)===lc) push({ name:s.name, role:s.role, hours:s.hours, gmv:s.gmv, shifts:s.shifts }); });
+    ((state.payCfg||{}).moc||[]).forEach(function(m){ if(ckL_(m.channel)===lc) push({ name:m.name, role:m.role, hours:0, gmv:0, shifts:0 }); });
+    return rows.sort(function(a,b){ return (b.added?1:0)-(a.added?1:0) || b.hours-a.hours || a.name.localeCompare(b.name,'vi'); });
+  }
+  /** Cặp mốc được nhiều người cùng kênh + vai trò dùng nhất. */
+  function ckSuggest_(chan, role){
+    var cnt = {}, total = 0, best = null;
+    ((state.payCfg||{}).moc||[]).forEach(function(m){
+      if(ckL_(m.channel)!==ckL_(chan) || m.role!==role || !(m.mocGmvh>0 && m.mocNmv>0)) return;
+      total++; var k = m.mocGmvh+'|'+m.mocNmv; var o = cnt[k] || (cnt[k] = { g:m.mocGmvh, n:m.mocNmv, c:0 }); o.c++;
+      if(!best || o.c > best.c || (o.c === best.c && o.n > best.n)) best = o;
     });
-    var nameOpts = names.map(function(lk){ return '<option value="'+esc(byName[lk].name)+'">'; }).join('');
-    var chanOpts = (state.channels||[]).map(function(c){ return '<option value="'+esc(c)+'">'+esc(c)+'</option>'; }).join('');
-    el.innerHTML = cfgFilterBar_('hourlySearch','hourlyChan',state.channels||[])
-      + '<div class="cfg-scroll"><div class="cfg-table cfg-grid-hourly">'
-      + '<div class="cfg-row cfg-head"><span>Nhân viên / Kênh</span><span>Host (đ/giờ)</span><span>Trợ live / LA (đ/giờ)</span><span></span></div>'
-      + flat.join('') + '<div class="cfg-empty cfg-noresult" style="display:none;">Không tìm thấy.</div></div></div>'
-      + '<div class="cfg-add"><div class="cfg-add-title">➕ Thêm đơn giá riêng cho 1 kênh</div><div class="cfg-add-grid">'
-        + '<input list="hourlyNames" id="hrAddName" placeholder="Tên nhân viên"><datalist id="hourlyNames">'+nameOpts+'</datalist>'
-        + '<select id="hrAddChan"><option value="">— Kênh —</option>'+chanOpts+'</select>'
-        + '<input type="text" inputmode="numeric" class="numfmt" id="hrAddHost" placeholder="Đơn giá Host">'
-        + '<input type="text" inputmode="numeric" class="numfmt" id="hrAddTro" placeholder="Đơn giá Trợ live">'
-        + '<button class="btn" id="hrAddBtn">Lưu</button></div></div>';
-    Array.prototype.forEach.call(el.querySelectorAll('.cfg-save-hourly'), function(b){ bindCfgHourlySave(b); });
-    bindCfgSearch_('hourlySearch', el, 'hourlyChan');
-    $('hrAddBtn').onclick = function(){
-      var name = $('hrAddName').value.trim(), chan = $('hrAddChan').value;
-      if(!name || !chan){ toast('Chọn tên và kênh.', true); return; }
-      google.script.run.withSuccessHandler(function(res){
-        if(authGate(res)) return;
-        if(!res||!res.success){ toast((res&&res.error)||'Lưu thất bại.', true); return; }
-        invalidatePayCache(); toast('Đã lưu đơn giá '+name+' · '+chan); loadPayrollConfig();
-      }).withFailureHandler(onFailure).saveLuongGio(AUTH.token, name, chan, unfmtNum($('hrAddHost').value), unfmtNum($('hrAddTro').value));
-    };
+    return best ? { g:best.g, n:best.n, c:best.c, total:total } : null;
   }
-  /** Ô tìm kiếm cho bảng cấu hình: lọc các dòng có data-s */
-  function bindCfgSearch_(inputId, root, chanSelId){
-    var inp = $(inputId), sel = chanSelId ? $(chanSelId) : null; if(!inp) return;
-    var run = function(){
-      var q = inp.value.trim().toLowerCase(), ch = sel ? sel.value : '', n = 0;
-      Array.prototype.forEach.call(root.querySelectorAll('[data-s]'), function(r){
-        var ok = (!q || r.getAttribute('data-s').indexOf(q) >= 0) && (!ch || r.getAttribute('data-chan') === ch);
-        r.style.display = ok ? '' : 'none'; if(ok) n++;
-      });
-      var nr = root.querySelector('.cfg-noresult'); if(nr) nr.style.display = n ? 'none' : '';
-    };
-    inp.oninput = run; if(sel) sel.onchange = run;
+  function ckReturn_(){
+    var ch = (state.payCfg||{}).chung||{}, r = ch.hoan_huy!=null ? Number(ch.hoan_huy) : 30;
+    if($('payMonth') && $('payMonth').value === ckMonth_() && state.payResult && $('payReturn') && $('payReturn').value !== '') r = Number($('payReturn').value)||0;
+    return r/100;
   }
-  function cfgFilterBar_(searchId, selId, chans){
-    return '<div class="cfg-filterbar"><input type="text" class="list-search cfg-search" id="'+searchId+'" placeholder="🔍 Tìm nhân viên / kênh…" autocomplete="off">'
-      + '<select id="'+selId+'" class="cfg-chan-filter"><option value="">Tất cả kênh</option>'
-      + chans.map(function(c){ return '<option value="'+esc(c)+'">'+esc(c)+'</option>'; }).join('') + '</select></div>';
+  /* ---- giá trị đã lưu / đang nháp ---- */
+  function ckKey_(r, f){ var ln = ckL_(r.name); return f==='rate' ? ['gio',ln,ckRate_(r.name,r.chan).scope,r.role].join('|') : ['moc',ln,r.chan,r.role,f].join('|'); }
+  function ckSaved_(r, f){
+    if(f==='rate') return ckRate_(r.name, r.chan)[r.role==='Host'?'host':'tro'];
+    var m = ckMoc_(r.name, r.chan, r.role); return m ? (Number(f==='g'?m.mocGmvh:f==='n'?m.mocNmv:m.minGmv)||0) : 0;
   }
-  /** 1 dòng đơn giá (mặc định hoặc riêng theo kênh) */
-  function hourlyRowHTML(name, r, code){
-    var isDefault = !r.channel;
-    var isInvalid = !isDefault && (state.channels||[]).indexOf(r.channel) < 0;
-    var chanLabel;
-    if(isDefault) chanLabel = '<span class="cfg-tag cfg-tag-def">Mặc định · mọi kênh</span>';
-    else if(isInvalid) chanLabel = '<span style="font-weight:600;color:#dc2626">'+esc(r.channel)+'</span> <span class="cfg-tag cfg-tag-bad">⚠️ Dữ liệu lỗi, nên xoá</span>';
-    else chanLabel = '<span style="font-weight:600">'+esc(r.channel)+'</span> <span class="cfg-tag cfg-tag-own">Riêng</span>';
-    var delBtn = isDefault ? '' : '<button class="btn-mini cfg-del-hourly" type="button" style="color:var(--pink)">Xoá</button>';
-    return '<div class="cfg-row cfg-hourly-row" data-s="'+esc((name+' '+(code||'')+' '+r.channel).toLowerCase())+'" data-name="'+esc(name)+'" data-chan="'+esc(r.channel)+'"'+(isInvalid?' style="background:#fef2f2"':'')+'>'
-      + '<span class="cfg-name">'+esc(name)+(code?' <span class="kdim">'+esc(code)+'</span>':'')+'<br>'+chanLabel+'</span>'
-      + '<input type="text" inputmode="numeric" class="cfg-host numfmt" value="'+fmtThousand(r.host||0)+'" data-lbl="Host">'
-      + '<input type="text" inputmode="numeric" class="cfg-tro numfmt" value="'+fmtThousand(r.tro||0)+'" data-lbl="Trợ live">'
-      + '<span class="cfg-acts"><button class="btn-mini cfg-save-hourly" type="button">Lưu</button>'+delBtn+'</span>'
+  function ckVal_(r, f){ var d = CK.draft[ckKey_(r,f)]; return d ? d.v : ckSaved_(r,f); }
+  function ckSet_(r, f, v){
+    var k = ckKey_(r,f); v = Number(v)||0;
+    if(v === ckSaved_(r,f)) delete CK.draft[k]; else CK.draft[k] = { v:v, name:r.name, chan:r.chan, role:r.role, f:f, scope:f==='rate'?ckRate_(r.name,r.chan).scope:null };
+  }
+  function ckDirtyRows_(){ var s = {}; Object.keys(CK.draft).forEach(function(k){ var d = CK.draft[k]; s[ckL_(d.name)+'|'+(d.f==='rate'?'gio'+d.scope:d.chan+d.role)] = 1; }); return Object.keys(s).length; }
+
+  function ckReachHTML_(r, f){
+    if(!(r.hours > 0)) return '&nbsp;';
+    var vat = Number(((state.payCfg||{}).chung||{}).vat)||1.08;
+    var act = f==='g' ? r.gmv/r.hours : r.gmv/vat*(1-ckReturn_()), moc = ckVal_(r,f);
+    return 'thực tế '+fmtShort(act)+(moc>0 ? ' · <b>'+Math.round(act/moc*100)+'%</b>' : '');
+  }
+  function ckMissHTML_(r){
+    if(!r.miss.length) return '';
+    var full = ckVal_(r,'rate')>0 && (!ckHasMoc_(r.chan) || (ckVal_(r,'g')>0 && ckVal_(r,'n')>0));
+    return full ? '<div class="ck-miss ck-filled">Đã điền, chưa lưu</div>' : '<div class="ck-miss">Thiếu '+r.miss.join(', ')+'</div>';
+  }
+  function ckRowHTML_(r, i, showChan){
+    var rate = ckRate_(r.name, r.chan), sg = ckSuggest_(r.chan, r.role), code = '';
+    (state.staffFull||[]).some(function(s){ if(ckL_(s.name)===ckL_(r.name)){ code = s.code||''; return true; } return false; });
+    function inp(f, ph, lbl){
+      var v = ckVal_(r,f), d = !!CK.draft[ckKey_(r,f)], need = !v && ((f==='rate' && r.hours>0) || ((f==='g'||f==='n') && r.miss.length && ckHasMoc_(r.chan)));
+      return '<input type="text" inputmode="numeric" class="numfmt ck-in'+(d?' ck-dirty':'')+(need?' ck-need':'')+'" data-f="'+f+'" aria-label="'+lbl+' của '+esc(r.name)+'" value="'+(v?fmtThousand(v):'')+'" placeholder="'+ph+'">';
+    }
+    return '<div class="ck-row" data-i="'+i+'">'
+      + '<label class="ck-chk"><input type="checkbox" class="ck-sel"'+(CK.sel[ckL_(r.name)+'|'+r.chan+'|'+r.role]?' checked':'')+' aria-label="Chọn '+esc(r.name)+'"></label>'
+      + '<div class="ck-who"><div><b>'+esc(r.name)+'</b> <span class="pill '+(r.role==='Host'?'host':'la')+'">'+ckRoleName_(r.role)+'</span></div>'
+        + '<div class="ck-sub">'+(showChan?'<b>'+esc(r.chan)+'</b> · ':'')+(r.hours>0 ? r.shifts+' ca · '+(Math.round(r.hours*10)/10).toLocaleString('vi-VN')+' giờ' : (r.shifts?r.shifts+' ca · 0 giờ':'chưa live tháng này'))+(code?' · '+esc(code):'')+'</div>'
+        + '<div class="ck-missbox">'+ckMissHTML_(r)+'</div></div>'
+      + '<div class="ck-cell" data-l="Đơn giá giờ">'+inp('rate','Chưa có','Đơn giá giờ')
+        + '<button type="button" class="ck-scope" title="'+(rate.scope?'Giá này chỉ dùng cho kênh '+esc(r.chan)+'. Bấm để quay về giá chung.':'Giá này dùng cho mọi kênh của nhân viên. Bấm nếu muốn đặt giá riêng cho kênh này.')+'">'+(rate.scope?'Riêng kênh này':'Chung mọi kênh')+'</button></div>'
+      + '<div class="ck-cell" data-l="Mốc GMV/h">'+inp('g',sg?'VD '+fmtThousand(sg.g):'Chưa đặt','Mốc GMV/h')+'<span class="ck-sub ck-reach" data-r="g">'+ckReachHTML_(r,'g')+'</span></div>'
+      + '<div class="ck-cell" data-l="Mốc NMV tháng">'+inp('n',sg?'VD '+fmtThousand(sg.n):'Chưa đặt','Mốc NMV tháng')+'<span class="ck-sub ck-reach" data-r="n">'+ckReachHTML_(r,'n')+'</span></div>'
+      + '<div class="ck-cell" data-l="GMV tối thiểu">'+inp('m','Không áp dụng','GMV tối thiểu để có thưởng')+'<span class="ck-sub">'+(r.hours>0?'GMV tháng '+fmtShort(r.gmv):'&nbsp;')+'</span></div>'
     + '</div>';
   }
-  function bindCfgHourlySave(b){
-    b.onclick = function(){
-      var row = b.closest('.cfg-hourly-row');
-      var name = row.getAttribute('data-name');
-      var chan = row.getAttribute('data-chan') || '';
-      var host = unfmtNum(row.querySelector('.cfg-host').value);
-      var tro = unfmtNum(row.querySelector('.cfg-tro').value);
-      google.script.run.withSuccessHandler(function(res){
-        if(authGate(res)) return;
-        if(!res||!res.success){ toast((res&&res.error)||'Lưu thất bại.', true); return; }
-        invalidatePayCache();
-        toast('Đã lưu đơn giá '+name+(chan?(' · '+chan):' (mặc định)'));
-      }).withFailureHandler(onFailure).saveLuongGio(AUTH.token, name, chan, host, tro);
-    };
-    var row = b.closest('.cfg-hourly-row');
-    var delB = row.querySelector('.cfg-del-hourly');
-    if(delB) delB.onclick = function(){
-      var name = row.getAttribute('data-name');
-      var chan = row.getAttribute('data-chan') || '';
-      confirmDialog('Xoá dòng đơn giá "'+chan+'" của "'+name+'"?', function(){
-        overlay(true);
-        google.script.run.withSuccessHandler(function(res){
-          overlay(false);
-          if(authGate(res)) return;
-          if(!res||!res.success){ toast((res&&res.error)||'Xoá thất bại.', true); return; }
-          invalidatePayCache();
-          toast('Đã xoá dòng "'+chan+'".');
-          row.remove();
-        }).withFailureHandler(function(e){ overlay(false); onFailure(e); }).deleteLuongGio(AUTH.token, name, chan);
-      }, {danger:true, okText:'Xoá'});
-    };
+  function ckNote_(){
+    var c = (state.payCfg||{}).chung||{}, n = function(v){ return String(Number(v)||0).replace('.',','); };
+    return '<details class="ck-help"><summary>Thưởng được tính thế nào?</summary><div>'
+      + '<p><b>Thưởng = % vai trò × NMV × tổng hệ số.</b> % vai trò: Host '+n(c.pct_host)+'%, Trợ live '+n(c.pct_tro)+'%.</p>'
+      + '<p>Tổng hệ số cộng 3 phần: <b>GMV/h</b> so với mốc (đạt 100% được '+n(c.heso_gmvh)+', tối đa '+n(c.tran_gmvh)+') + <b>NMV</b> so với mốc (đạt 100% được '+n(c.heso_nmv)+', tối đa '+n(c.tran_nmv)+') + <b>Điểm phòng live</b> (tối đa '+n(c.tran_diem)+').</p>'
+      + '<p><b>Chưa nhập mốc</b> thì hai phần đầu bằng 0, nhân viên chỉ còn phần Điểm.</p>'
+      + '<p><b>GMV tối thiểu</b>: tổng GMV tháng ở kênh và vai trò đó thấp hơn số này thì không có thưởng. Để trống là không áp dụng.</p></div></details>';
   }
 
-  function renderCfgMoc(){
-    var el = $('cfgMoc'); if(!el) return;
-    var cfg = state.payCfg||{};
-    var moc = cfg.moc||[];
-    var scope = cfg.scopeNames, scopeChan = cfg.scopeChannels;
-    var staffList = (state.staffFull||[]).filter(function(s){ return !scope || scope.indexOf(s.name.toLowerCase())>=0; });
-    var chanList = (state.channels||[]).filter(function(c){ return !scopeChan || scopeChan.indexOf(c.toLowerCase())>=0; });
-    var nameOpts = staffList.map(function(s){ return '<option value="'+esc(s.name)+'">'; }).join('');
-    var chanOpts = chanList.map(function(c){ return '<option value="'+esc(c)+'">'+esc(c)+'</option>'; }).join('');
-    var codeByName = {};
-    (state.staffFull||[]).forEach(function(s){ if(s.code) codeByName[s.name.toLowerCase()] = s.code; });
-    var rows = moc.slice().sort(function(a,b){ return (a.name+a.channel).localeCompare(b.name+b.channel,'vi'); }).map(function(m){
-      return '<div class="cfg-row cfg-moc-row" data-s="'+esc((m.name+' '+(codeByName[m.name.toLowerCase()]||'')+' '+m.channel+' '+(m.role==='Host'?'host':'trợ live')).toLowerCase())+'" data-name="'+esc(m.name)+'" data-chan="'+esc(m.channel)+'" data-role="'+esc(m.role)+'">'
-        + '<span class="cfg-name">'+esc(m.name)+'<br><span class="kdim">'+esc(m.channel)+' · '+(m.role==='Host'?'Host':'Trợ live')+'</span></span>'
-        + '<input type="text" inputmode="numeric" class="cfg-mgmvh numfmt" value="'+fmtThousand(m.mocGmvh||0)+'" data-lbl="Mốc GMV/h">'
-        + '<input type="text" inputmode="numeric" class="cfg-mnmv numfmt" value="'+fmtThousand(m.mocNmv||0)+'" data-lbl="Mốc NMV">'
-        + '<input type="text" inputmode="numeric" class="cfg-mmin numfmt" value="'+(m.minGmv?fmtThousand(m.minGmv):'')+'" placeholder="Không" data-lbl="GMV tối thiểu">'
-        + '<span class="cfg-acts"><button class="btn-mini cfg-save-moc">Lưu</button></span>'
-        + '</div>';
-    }).join('');
-    el.innerHTML = cfgFilterBar_('mocSearch','mocChan',chanList)
-      + '<div class="cfg-scroll"><div class="cfg-table cfg-grid-moc">'
-      + '<div class="cfg-row cfg-head"><span>NV / Kênh / Vai trò</span><span>Mốc GMV/h</span><span>Mốc NMV</span><span>GMV tối thiểu để nhận thưởng</span><span></span></div>'
-      + (rows || '<div class="cfg-empty">Chưa có mốc nào. Thêm bên dưới.</div>')
-      + '<div class="cfg-empty cfg-noresult" style="display:none;">Không tìm thấy.</div>'
-      + '</div></div>'
-      + '<div class="cfg-add"><div class="cfg-add-title">➕ Thêm / sửa mốc</div>'
-        + '<div class="cfg-add-grid">'
-          + '<input list="mocNames" id="mocAddName" placeholder="Tên nhân viên">'
-          + '<datalist id="mocNames">'+nameOpts+'</datalist>'
-          + '<select id="mocAddChan"><option value="">— Kênh —</option>'+chanOpts+'</select>'
-          + '<select id="mocAddRole"><option value="Host">Host</option><option value="Tro">Trợ live</option></select>'
-          + '<input type="text" inputmode="numeric" class="numfmt" id="mocAddGmvh" placeholder="Mốc GMV/h">'
-          + '<input type="text" inputmode="numeric" class="numfmt" id="mocAddNmv" placeholder="Mốc NMV">'
-          + '<input type="text" inputmode="numeric" class="numfmt" id="mocAddMin" placeholder="GMV tối thiểu (bỏ trống = không)">'
-          + '<button class="btn" id="mocAddBtn">Lưu mốc</button>'
-        + '</div></div>';
-    bindCfgSearch_('mocSearch', el, 'mocChan');
-    Array.prototype.forEach.call(el.querySelectorAll('.cfg-save-moc'), function(b){
-      b.onclick = function(){
-        var row = b.closest('.cfg-row');
-        saveMoc(row.getAttribute('data-name'), row.getAttribute('data-chan'), row.getAttribute('data-role'),
-          unfmtNum(row.querySelector('.cfg-mgmvh').value), unfmtNum(row.querySelector('.cfg-mnmv').value), false, unfmtNum(row.querySelector('.cfg-mmin').value));
-      };
+  function renderCfgKenh(force){
+    var el = $('cfgKenh'); if(!el || !state.payCfg) return;
+    var ae = document.activeElement;
+    if(!force && ae && el.contains(ae) && ae.tagName==='INPUT') return; // đang gõ: không vẽ lại
+    var month = ckMonth_(), all = ckChans_(), info = {};
+    all.forEach(function(c){
+      var rows = ckRows_(c, month);
+      info[c] = { rows:rows, active:rows.filter(function(r){ return r.shifts>0; }).length, miss:rows.filter(function(r){ return r.miss.length; }).length, moc:ckHasMoc_(c) };
     });
-    if($('mocAddBtn')) $('mocAddBtn').onclick = function(){
-      var name = $('mocAddName').value.trim(), chan = $('mocAddChan').value, role = $('mocAddRole').value;
-      if(!name || !chan){ toast('Chọn tên và kênh.', true); return; }
-      saveMoc(name, chan, role, unfmtNum($('mocAddGmvh').value), unfmtNum($('mocAddNmv').value), true, unfmtNum($('mocAddMin').value));
+    var main = all.filter(function(c){ return info[c].active || info[c].moc; }), other = all.filter(function(c){ return main.indexOf(c)<0; });
+    if(all.indexOf(CK.chan)<0) CK.chan = main.slice().sort(function(a,b){ return info[b].miss-info[a].miss; })[0] || all[0] || '';
+    if(!CK.chan){ el.innerHTML = '<div class="cfg-empty">Tài khoản của bạn chưa được gán kênh nào.</div>'; return; }
+
+    var q = ckL_(CK.q), rows = [];
+    if(q) main.forEach(function(c){ rows = rows.concat(info[c].rows.filter(function(r){ return ckL_(r.name).indexOf(q)>=0; })); });
+    else rows = info[CK.chan].rows;
+    CK.rows = rows;
+    var need = [], ok = [], idle = [];
+    rows.forEach(function(r,i){ var h = ckRowHTML_(r,i,!!q); if(r.miss.length || r.added) need.push(h); else if(r.shifts>0) ok.push(h); else idle.push(h); });
+
+    var fillable = q ? [] : rows.filter(function(r){ return r.hours>0 && !(ckVal_(r,'g')>0 && ckVal_(r,'n')>0) && ckSuggest_(r.chan,r.role); });
+    var sug = q ? '' : ['Host','Tro'].map(function(role){ var s = ckSuggest_(CK.chan,role); return s ? ckRoleName_(role)+': <b>'+fmtShort(s.g)+'</b> / <b>'+fmtShort(s.n)+'</b> ('+s.c+'/'+s.total+' người)' : ''; }).filter(Boolean).join(' · ');
+    var head = '<div class="ck-row ck-head"><label class="ck-chk"><input type="checkbox" id="ckAll" aria-label="Chọn tất cả"></label><span>Nhân viên</span><span>Đơn giá giờ (đ)</span><span>Mốc GMV/h</span><span>Mốc NMV tháng</span><span>GMV tối thiểu</span></div>';
+    var st = document.querySelector('#cfgKenh .ck-scroll'), top = st ? st.scrollTop : 0;
+
+    el.innerHTML = '<div class="ck-top"><div><h2>Cấu hình theo kênh</h2>'
+        + '<p class="hint" style="margin:2px 0 0;">Mốc và đơn giá dùng chung cho <b>mọi tháng chưa chốt lương</b>. Tháng đã chốt không bị ảnh hưởng.</p></div>'
+        + '<div class="field ck-month"><label for="ckMonth">Xem người live trong tháng</label><input type="month" id="ckMonth" value="'+esc(month)+'"></div></div>'
+      + '<div class="ck-chans" role="group" aria-label="Chọn kênh">'+main.map(function(c){
+          var n = info[c].miss;
+          return '<button type="button" class="ck-chan'+(c===CK.chan && !q?' on':'')+'" data-c="'+esc(c)+'">'+esc(c)+(n?' <span class="ck-badge" title="'+n+' dòng thiếu cấu hình">'+n+'</span>':'')+'</button>';
+        }).join('')
+        + (other.length?'<select id="ckOther" aria-label="Kênh khác"><option value="">Kênh khác…</option>'+other.map(function(c){ return '<option'+(c===CK.chan?' selected':'')+' value="'+esc(c)+'">'+esc(c)+'</option>'; }).join('')+'</select>':'')
+      + '</div>'
+      + '<div class="cfg-filterbar"><input type="text" id="ckSearch" class="list-search" placeholder="🔍 Tìm nhân viên ở mọi kênh…" autocomplete="off" value="'+esc(CK.q)+'"></div>'
+      + ckNote_()
+      + (!q && !info[CK.chan].moc && info[CK.chan].active ? '<div class="ck-info">Kênh này chưa đặt mốc thưởng cho ai. Nếu kênh không thưởng theo mốc thì để nguyên.</div>' : '')
+      + (fillable.length ? '<div class="ck-info ck-warn"><span><b>'+fillable.length+' dòng chưa có đủ mốc.</b> Mốc đang dùng nhiều nhất ở kênh (GMV/h / NMV): '+sug+'</span><button type="button" class="btn-mini" id="ckFill">Điền mốc này cho '+fillable.length+' dòng</button></div>' : '')
+      + '<div class="ck-bulk" id="ckBulk" style="display:none"></div>'
+      + '<div class="ck-scroll">'+head
+        + (need.length?'<div class="ck-sec ck-sec-bad">Cần bổ sung ('+need.length+')</div>'+need.join(''):'')
+        + (ok.length?'<div class="ck-sec">'+(info[CK.chan].moc||q?'Đã đủ':'Đang live')+' ('+ok.length+')</div>'+ok.join(''):'')
+        + (idle.length?'<button type="button" class="ck-sec ck-idle" id="ckIdle">'+(CK.idle||q?'▾':'▸')+' Đã có mốc, tháng này không live ('+idle.length+')</button>'+(CK.idle||q?idle.join(''):''):'')
+        + (!rows.length?'<div class="cfg-empty" style="padding:18px 10px;">'+(q?'Không tìm thấy nhân viên này.':'Chưa có ai live ở kênh này trong tháng. Thêm người ở dưới để đặt mốc trước.')+'</div>':'')
+      + '</div>'
+      + (q?'':'<div class="ck-add"><span>Người mới, chưa có ca ở <b>'+esc(CK.chan)+'</b>:</span><input list="ckNames" id="ckAddName" placeholder="Tên nhân viên" aria-label="Tên nhân viên"><datalist id="ckNames">'+ckStaff_().map(function(n){ return '<option value="'+esc(n)+'">'; }).join('')+'</datalist>'
+        + '<select id="ckAddRole" aria-label="Vai trò"><option value="Host">Host</option><option value="Tro">Trợ live</option></select><button type="button" class="btn-ghost" id="ckAddBtn">Thêm vào bảng</button></div>')
+      + '<div class="ck-save" id="ckSave" style="display:none"></div>';
+    st = el.querySelector('.ck-scroll'); if(st) st.scrollTop = top;
+    ckBind_(el); ckBulkBar_(); ckSaveBar_();
+  }
+  function ckStaff_(){
+    var sc = (state.payCfg||{}).scopeNames;
+    return (state.staffFull||[]).filter(function(s){ return !sc || sc.indexOf(s.name.toLowerCase())>=0; }).map(function(s){ return s.name; });
+  }
+  function ckBind_(el){
+    var each = function(sel, fn){ Array.prototype.forEach.call(el.querySelectorAll(sel), fn); };
+    var rowOf = function(x){ return CK.rows[Number(x.closest('.ck-row').getAttribute('data-i'))]; };
+    each('.ck-chan', function(b){ b.onclick = function(){ CK.chan = b.getAttribute('data-c'); CK.q = ''; CK.sel = {}; renderCfgKenh(true); }; });
+    if($('ckOther')) $('ckOther').onchange = function(){ if(this.value){ CK.chan = this.value; CK.q = ''; CK.sel = {}; renderCfgKenh(true); } };
+    $('ckMonth').onchange = function(){ CK.month = this.value; renderCfgKenh(true); };
+    $('ckSearch').oninput = function(){
+      CK.q = this.value; clearTimeout(CK.t);
+      CK.t = setTimeout(function(){ renderCfgKenh(true); var s = $('ckSearch'); s.focus(); s.setSelectionRange(s.value.length, s.value.length); }, 200);
+    };
+    if($('ckIdle')) $('ckIdle').onclick = function(){ CK.idle = !CK.idle; renderCfgKenh(true); };
+    if($('ckFill')) $('ckFill').onclick = function(){
+      var n = 0;
+      CK.rows.forEach(function(r){
+        var s = ckSuggest_(r.chan, r.role); if(!(r.hours>0) || !s) return;
+        var g = ckVal_(r,'g')>0, k = ckVal_(r,'n')>0; if(g && k) return;
+        if(!g) ckSet_(r,'g',s.g); if(!k) ckSet_(r,'n',s.n); n++;
+      });
+      renderCfgKenh(true); toast('Đã điền '+n+' dòng. Kiểm tra lại rồi bấm Lưu.');
+    };
+    $('ckAll').onchange = function(){ var on = this.checked; CK.sel = {}; if(on) each('.ck-row[data-i]', function(x){ var r = CK.rows[Number(x.getAttribute('data-i'))]; CK.sel[ckL_(r.name)+'|'+r.chan+'|'+r.role] = 1; }); each('.ck-sel', function(c){ c.checked = on; }); ckBulkBar_(); };
+    each('.ck-sel', function(c){ c.onchange = function(){ var r = rowOf(c), k = ckL_(r.name)+'|'+r.chan+'|'+r.role; if(c.checked) CK.sel[k] = 1; else delete CK.sel[k]; ckBulkBar_(); }; });
+    each('.ck-in', function(i){
+      i.addEventListener('input', function(){
+        var r = rowOf(i), f = i.getAttribute('data-f'); ckSet_(r, f, unfmtNum(i.value));
+        var k = ckKey_(r,f); i.classList.toggle('ck-dirty', !!CK.draft[k]);
+        if(f==='g'||f==='n'){ var s = i.closest('.ck-row').querySelector('.ck-reach[data-r="'+f+'"]'); if(s) s.innerHTML = ckReachHTML_(r,f); }
+        if(f==='rate') each('.ck-in[data-f="rate"]', function(o){ if(o!==i && ckKey_(rowOf(o),'rate')===k){ o.value = i.value; o.classList.toggle('ck-dirty', !!CK.draft[k]); } });
+        i.closest('.ck-row').querySelector('.ck-missbox').innerHTML = ckMissHTML_(r);
+        ckSaveBar_();
+      });
+      i.addEventListener('keydown', function(e){ // Enter: xuống ô cùng cột
+        if(e.key!=='Enter') return; e.preventDefault();
+        var a = Array.prototype.slice.call(el.querySelectorAll('.ck-in[data-f="'+i.getAttribute('data-f')+'"]')), n = a[a.indexOf(i)+1]; if(n){ n.focus(); n.select(); }
+      });
+    });
+    each('.ck-scope', function(b){ b.onclick = function(){ ckToggleScope_(rowOf(b)); }; });
+    if($('ckAddBtn')) $('ckAddBtn').onclick = function(){
+      var v = ckL_($('ckAddName').value), name = ckStaff_().filter(function(n){ return ckL_(n)===v; })[0], role = $('ckAddRole').value;
+      if(!name){ toast('Chọn tên có trong danh sách nhân sự.', true); return; }
+      if(CK.rows.some(function(r){ return ckL_(r.name)===v && r.role===role; })){ toast(name+' ('+ckRoleName_(role)+') đã có trong bảng.'); CK.idle = true; renderCfgKenh(true); return; }
+      CK.extra.push({ name:name, chan:CK.chan, role:role }); renderCfgKenh(true);
     };
   }
-  function saveMoc(name, chan, role, gmvh, nmv, reload, minGmv){
-    google.script.run.withSuccessHandler(function(res){
-      if(authGate(res)) return;
-      if(!res||!res.success){ toast((res&&res.error)||'Lưu mốc thất bại.', true); return; }
-      invalidatePayCache(); toast('Đã lưu mốc'); if(reload) loadPayrollConfig();
-    }).withFailureHandler(onFailure).saveThuongMoc(AUTH.token, name, chan, role, gmvh, nmv, minGmv||0);
+  function ckToggleScope_(r){
+    var rate = ckRate_(r.name, r.chan), k = ckL_(r.name)+'|'+r.chan;
+    var drop = function(scope){ ['Host','Tro'].forEach(function(ro){ delete CK.draft[['gio',ckL_(r.name),scope,ro].join('|')]; }); };
+    if(!rate.scope){ // chung -> riêng: chép giá hiện tại sang, chờ lưu
+      var cur = { Host:rate.host, Tro:rate.tro };
+      drop(''); CK.sep[k] = 1;
+      ['Host','Tro'].forEach(function(ro){ CK.draft[['gio',ckL_(r.name),r.chan,ro].join('|')] = { v:cur[ro], name:r.name, chan:r.chan, role:ro, f:'rate', scope:r.chan }; });
+      renderCfgKenh(true); return;
+    }
+    if(!rate.saved){ delete CK.sep[k]; drop(r.chan); renderCfgKenh(true); return; }
+    confirmDialog('Bỏ giá riêng của '+r.name+' ở kênh '+r.chan+'?\nNhân viên sẽ dùng lại giá chung.', function(){
+      overlay(true);
+      google.script.run.withSuccessHandler(function(res){
+        overlay(false); if(authGate(res)) return;
+        if(!res||!res.success){ toast((res&&res.error)||'Không bỏ được giá riêng.', true); return; }
+        state.payCfg.hourly = state.payCfg.hourly.filter(function(h){ return !(ckL_(h.name)===ckL_(r.name) && ckL_(h.channel)===ckL_(r.chan)); });
+        delete CK.sep[k]; drop(r.chan); invalidatePayCache(); toast('Đã dùng lại giá chung.'); renderCfgKenh(true);
+      }).withFailureHandler(onFailure).deleteLuongGio(AUTH.token, r.name, r.chan);
+    }, { okText:'Bỏ giá riêng' });
+  }
+  function ckBulkBar_(){
+    var b = $('ckBulk'); if(!b) return;
+    var rows = CK.rows.filter(function(r){ return CK.sel[ckL_(r.name)+'|'+r.chan+'|'+r.role]; });
+    b.style.display = rows.length ? '' : 'none'; if(!rows.length) return;
+    if(!b.innerHTML) b.innerHTML = '<b id="ckBulkN"></b>'
+      + '<input type="text" inputmode="numeric" class="numfmt" id="ckBR" placeholder="Đơn giá giờ" aria-label="Đơn giá giờ"><input type="text" inputmode="numeric" class="numfmt" id="ckBG" placeholder="Mốc GMV/h" aria-label="Mốc GMV/h"><input type="text" inputmode="numeric" class="numfmt" id="ckBN" placeholder="Mốc NMV tháng" aria-label="Mốc NMV tháng"><input type="text" inputmode="numeric" class="numfmt" id="ckBM" placeholder="GMV tối thiểu" aria-label="GMV tối thiểu">'
+      + '<button type="button" class="btn-mini" id="ckBGo">Điền vào các dòng đã chọn</button><span class="ck-sub">Ô để trống sẽ giữ nguyên.</span>';
+    $('ckBulkN').textContent = 'Đã chọn '+rows.length+' dòng';
+    $('ckBGo').onclick = function(){
+      var f = { rate:$('ckBR').value, g:$('ckBG').value, n:$('ckBN').value, m:$('ckBM').value }, any = false;
+      Object.keys(f).forEach(function(k){ if(f[k]==='') return; any = true; rows.forEach(function(r){ ckSet_(r, k, unfmtNum(f[k])); }); });
+      if(!any){ toast('Nhập ít nhất 1 giá trị cần điền.', true); return; }
+      CK.sel = {}; renderCfgKenh(true);
+    };
+  }
+  function ckSaveBar_(){
+    var b = $('ckSave'); if(!b) return;
+    var n = ckDirtyRows_(); b.style.display = n ? '' : 'none'; document.body.classList.toggle('ck-has-draft', !!n); if(!n){ b.innerHTML = ''; return; }
+    var chans = {}; Object.keys(CK.draft).forEach(function(k){ chans[CK.draft[k].chan] = 1; });
+    b.innerHTML = '<span><b>'+n+' thay đổi chưa lưu</b> · '+Object.keys(chans).map(esc).join(', ')+'</span><span class="ck-save-btns"><button type="button" class="btn-ghost" id="ckUndo">Bỏ thay đổi</button><button type="button" class="btn" id="ckSaveBtn">Lưu tất cả</button></span>';
+    $('ckUndo').onclick = function(){ confirmDialog('Bỏ '+n+' thay đổi chưa lưu?', function(){ CK.draft = {}; CK.sep = {}; renderCfgKenh(true); }, { danger:true, okText:'Bỏ thay đổi' }); };
+    $('ckSaveBtn').onclick = ckSaveAll_;
+  }
+  function ckSaveAll_(){
+    if(CK.saving) return;
+    var jobs = {}, odd = [];
+    Object.keys(CK.draft).forEach(function(k){
+      var d = CK.draft[k], id = d.f==='rate' ? 'gio|'+ckL_(d.name)+'|'+d.scope : 'moc|'+ckL_(d.name)+'|'+d.chan+'|'+d.role;
+      var j = jobs[id] || (jobs[id] = { type:d.f==='rate'?'gio':'moc', name:d.name, chan:d.f==='rate'?d.scope:d.chan, role:d.role, keys:[], set:{} });
+      j.keys.push(k); j.set[d.f==='rate'?d.role:d.f] = d.v;
+    });
+    var list = Object.keys(jobs).map(function(id){
+      var j = jobs[id];
+      if(j.type==='gio'){ var c = ckRateRow_(j.name, j.chan) || (j.chan && ckRateRow_(j.name,'')) || {host:0,tro:0}; j.host = j.set.Host!=null?j.set.Host:Number(c.host)||0; j.tro = j.set.Tro!=null?j.set.Tro:Number(c.tro)||0; if((j.set.Host>0&&j.set.Host>1000000)||(j.set.Tro>1000000)) odd.push(j.name+': đơn giá giờ trên 1 triệu'); }
+      else { var m = ckMoc_(j.name,j.chan,j.role) || {}; j.g = j.set.g!=null?j.set.g:Number(m.mocGmvh)||0; j.n = j.set.n!=null?j.set.n:Number(m.mocNmv)||0; j.m = j.set.m!=null?j.set.m:Number(m.minGmv)||0;
+        if(j.g>0 && j.n>0 && j.g>=j.n) odd.push(j.name+' ('+j.chan+', '+ckRoleName_(j.role)+'): mốc GMV/h không nhỏ hơn mốc NMV tháng');
+        else if((j.g>0) !== (j.n>0)) odd.push(j.name+' ('+j.chan+', '+ckRoleName_(j.role)+'): mới có '+(j.g>0?'mốc GMV/h, thiếu mốc NMV':'mốc NMV, thiếu mốc GMV/h')); }
+      return j;
+    });
+    if(!list.length) return;
+    if(odd.length){ confirmDialog('Có số cần xem lại:\n• '+odd.slice(0,8).join('\n• ')+(odd.length>8?'\n… và '+(odd.length-8)+' dòng nữa':'')+'\n\nVẫn lưu?', function(){ ckRunSave_(list); }, { okText:'Vẫn lưu' }); return; }
+    ckRunSave_(list);
+  }
+  function ckRunSave_(list){
+    CK.saving = true; var i = 0, okN = 0, errs = [];
+    var btn = $('ckSaveBtn'); if(btn) btn.disabled = true;
+    function done(){
+      CK.saving = false; if(okN) invalidatePayCache(); renderCfgKenh(true);
+      if(errs.length) toast('Đã lưu '+okN+', lỗi '+errs.length+': '+errs[0], true); else toast('Đã lưu '+okN+' thay đổi.');
+    }
+    function next(){
+      if(i >= list.length){ done(); return; }
+      var j = list[i++]; if(btn) btn.textContent = 'Đang lưu '+i+'/'+list.length+'…';
+      var ok = function(res){
+        if(authGate(res)){ CK.saving = false; return; }
+        if(!res || !res.success){ errs.push(j.name+': '+((res&&res.error)||'không lưu được')); next(); return; }
+        if(j.type==='gio'){ var h = ckRateRow_(j.name,j.chan); if(!h){ h = { name:j.name, channel:j.chan }; state.payCfg.hourly.push(h); } h.host = j.host; h.tro = j.tro; if(j.chan) delete CK.sep[ckL_(j.name)+'|'+j.chan]; }
+        else { var m = ckMoc_(j.name,j.chan,j.role); if(!m){ m = { name:j.name, channel:j.chan, role:j.role }; state.payCfg.moc.push(m); } m.mocGmvh = j.g; m.mocNmv = j.n; m.minGmv = j.m; }
+        j.keys.forEach(function(k){ delete CK.draft[k]; }); okN++; next();
+      };
+      var run = google.script.run.withSuccessHandler(ok).withFailureHandler(function(e){ errs.push(j.name+': '+((e&&e.message)||e)); next(); });
+      if(j.type==='gio') run.saveLuongGio(AUTH.token, j.name, j.chan, j.host, j.tro);
+      else run.saveThuongMoc(AUTH.token, j.name, j.chan, j.role, j.g, j.n, j.m);
+    }
+    next();
+  }
+  window.addEventListener('beforeunload', function(e){ if(ckDirtyRows_()){ e.preventDefault(); e.returnValue = ''; } });
+
+  /** Danh sách kênh còn dòng thiếu cấu hình trong 1 tháng: [{chan, n}] */
+  function ckMissingByChan_(month){
+    if(!state.payCfg) return [];
+    return ckChans_().map(function(c){ return { chan:c, n:ckRows_(c, month).filter(function(r){ return r.miss.length; }).length }; }).filter(function(x){ return x.n; }).sort(function(a,b){ return b.n-a.n; });
+  }
+  /** Nhắc ngay trên màn Kết quả khi còn người live mà thiếu mốc/đơn giá. */
+  function renderCkWarn(){
+    var el = $('payCfgWarn'); if(!el) return;
+    var month = $('payMonth') ? $('payMonth').value : '', list = (PERM.salaryEditable && !state.payLocked && month) ? ckMissingByChan_(month) : [];
+    el.style.display = list.length ? '' : 'none'; if(!list.length){ el.innerHTML = ''; return; }
+    var total = list.reduce(function(s,x){ return s+x.n; }, 0);
+    el.innerHTML = '<span><b>'+total+' dòng nhân viên đang live nhưng thiếu mốc thưởng hoặc đơn giá.</b> Lương thưởng của họ đang bị tính thiếu. '+list.map(function(x){ return esc(x.chan)+' '+x.n; }).join(' · ')+'</span><button type="button" class="btn-mini" id="payCfgGo">Bổ sung</button>';
+    $('payCfgGo').onclick = function(){ CK.month = month; CK.chan = list[0].chan; CK.q = ''; setPayView('config'); };
+  }
+  /** Các phần trong Cấu hình: theo kênh / công thức chung / ngày lễ (2 phần sau chỉ Owner). */
+  function setCkPane(p){
+    ['kenh','chung','le'].forEach(function(x){ if($('ckPane-'+x)) $('ckPane-'+x).style.display = x===p ? '' : 'none'; });
+    Array.prototype.forEach.call(document.querySelectorAll('.ck-tab'), function(b){ b.classList.toggle('active', b.getAttribute('data-pane')===p); });
   }
 
   // FIX 6 (bonus): Thêm ô "Tỷ lệ hoàn huỷ mặc định (%)" để Owner đặt fallback
@@ -2719,25 +2847,29 @@
     if(AUTH.role !== 'owner'){ if($('cfgChungCard')) $('cfgChungCard').style.display='none'; return; }
     if($('cfgChungCard')) $('cfgChungCard').style.display='';
     var c = (state.payCfg&&state.payCfg.chung)||{};
-    function f(key,label,step){ return '<div class="field"><label>'+label+'</label><input type="number" id="cfg_'+key+'" value="'+(c[key]!=null?c[key]:0)+'" step="'+(step||0.01)+'"></div>'; }
-    el.innerHTML = '<div class="cfg-chung-grid">'
-      + f('pct_host','% thưởng Host',0.01) + f('pct_tro','% thưởng Trợ live',0.01)
-      + f('heso_gmvh','Hệ số GMV/h',0.01) + f('tran_gmvh','Trần GMV/h',0.01)
-      + f('heso_nmv','Hệ số NMV',0.01) + f('tran_nmv','Trần NMV',0.01)
-      + f('heso_diem','Hệ số Điểm',0.01) + f('tran_diem','Trần Điểm',0.01)
-      + f('moc_diem','Mốc điểm phòng live',0.1) + f('vat','VAT (số chia, vd 1.08)',0.01)
-      + f('hoan_huy','Tỷ lệ hoàn huỷ mặc định (%)',0.1)
-      + '</div>'
-      + '<p class="hint" style="margin:-6px 0 12px;">💡 <b>Tỷ lệ hoàn huỷ mặc định</b>: khi tháng chưa nhập hoàn huỷ riêng, hệ thống dùng giá trị này (mặc định 30%). Nhập số % nguyên, VD 30 = 30%.</p>'
-      + '<button class="btn" id="cfgChungSave">Lưu cấu hình chung</button>';
+    function f(key,label,step){ return '<div class="field"><label for="cfg_'+key+'">'+label+'</label><input type="number" id="cfg_'+key+'" value="'+(c[key]!=null?c[key]:0)+'" step="'+(step||0.01)+'"></div>'; }
+    function n(key,label){ return '<input type="number" id="cfg_'+key+'" aria-label="'+label+'" value="'+(c[key]!=null?c[key]:0)+'" step="0.01">'; }
+    el.innerHTML = '<h3 class="ck-h3">1. Phần trăm thưởng trên NMV</h3><div class="cfg-chung-grid">'
+        + f('pct_host','Host live (%)',0.01) + f('pct_tro','Trợ live / LA (%)',0.01) + '</div>'
+      + '<h3 class="ck-h3">2. Hệ số KPI</h3><div class="ck-kpi">'
+        + '<div class="ck-kpi-h"><span>Tiêu chí</span><span>Đạt 100% mốc thì được</span><span>Tối đa được</span></div>'
+        + '<div><span>GMV/h</span>'+n('heso_gmvh','Hệ số GMV/h')+n('tran_gmvh','Trần hệ số GMV/h')+'</div>'
+        + '<div><span>NMV tháng</span>'+n('heso_nmv','Hệ số NMV')+n('tran_nmv','Trần hệ số NMV')+'</div>'
+        + '<div><span>Điểm phòng live</span>'+n('heso_diem','Hệ số điểm')+n('tran_diem','Trần hệ số điểm')+'</div></div>'
+      + '<h3 class="ck-h3">3. Quy đổi</h3><div class="cfg-chung-grid">'
+        + f('moc_diem','Mốc điểm phòng live (điểm)',0.1) + f('vat','VAT, GMV chia cho (VD 1.08)',0.01)
+        + f('hoan_huy','Tỷ lệ hoàn huỷ khi tháng chưa nhập riêng (%)',0.1) + '</div>'
+      + '<button class="btn" id="cfgChungSave" style="width:auto;padding:11px 22px;">Lưu công thức chung</button>';
     if($('cfgChungSave')) $('cfgChungSave').onclick = function(){
       var keys=['pct_host','pct_tro','heso_gmvh','tran_gmvh','heso_nmv','tran_nmv','heso_diem','tran_diem','moc_diem','vat','hoan_huy'];
       var obj={}; keys.forEach(function(k){ obj[k]=Number($('cfg_'+k).value)||0; });
+      confirmDialog('Lưu công thức chung?\nLương của mọi kênh, mọi nhân viên ở các tháng chưa chốt sẽ được tính lại.', function(){
       google.script.run.withSuccessHandler(function(res){
         if(authGate(res)) return;
         if(!res||!res.success){ toast((res&&res.error)||'Lưu thất bại.', true); return; }
-        invalidatePayCache(); toast('Đã lưu cấu hình chung'); state.payCfg.chung = obj;
+        invalidatePayCache(); toast('Đã lưu công thức chung'); state.payCfg.chung = obj;
       }).withFailureHandler(onFailure).saveThuongChung(AUTH.token, obj);
+      }, { okText:'Lưu' });
     };
   }
 
@@ -3955,8 +4087,13 @@
     if($('fs_name')) $('fs_name').addEventListener('keydown', function(e){ if(e.key==='Enter') addFixedStaffUI(); });
     if($('fs_search')) $('fs_search').addEventListener('input', renderFixedStaffListFiltered);
     Array.prototype.forEach.call(document.querySelectorAll('.pay-subtab'), function(b){
-      b.addEventListener('click', function(){ setPayView(b.getAttribute('data-payview')); });
+      b.addEventListener('click', function(){
+        var v = b.getAttribute('data-payview'); setPayView(v);
+        if(v==='result' && !state.payCache && !state.payDirty) calcPayroll({silent:true}); // vừa sửa cấu hình -> tính lại
+      });
     });
+
+    Array.prototype.forEach.call(document.querySelectorAll('.ck-tab'), function(b){ b.addEventListener('click', function(){ setCkPane(b.getAttribute('data-pane')); }); });
 
     // Bootstrap: thử khôi phục phiên từ token đã lưu
     var saved = null;

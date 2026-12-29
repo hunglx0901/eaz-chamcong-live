@@ -784,6 +784,7 @@
           <div id="payLockBadge" style="display:none;"></div>
           <p class="hint" style="margin:10px 0 0;">Nhập <b>tỷ lệ hoàn huỷ</b> + <b>điểm phòng live</b> từng người (trong bảng kết quả), rồi bấm "Cập nhật &amp; tính lương". Bấm vào mỗi nhân viên để xem chi tiết từng kênh/vai trò.</p>
         </div>
+        <div class="ck-info ck-warn" id="payCfgWarn" style="display:none;margin:16px 0;"></div>
         <div class="pay-total pay-total-top"><span>Tổng quỹ lương tháng</span><span class="v" id="payTotal">0đ</span></div>
         <div id="payResult"></div>
       </div>
@@ -801,15 +802,18 @@
       </div>
 
       <div id="payView-config" style="display:none;">
-        <div class="card"><div class="card-head"><h2>Đơn giá giờ theo vai trò</h2></div>
-          <p class="hint" style="margin:0 0 12px;">Mỗi nhân viên có đơn giá Host và Trợ live riêng (đồng/giờ).</p>
-          <div id="cfgHourly"></div></div>
-        <div class="card"><div class="card-head"><h2>Mốc thưởng</h2></div>
-          <p class="hint" style="margin:0 0 12px;">Mốc GMV/h và Mốc NMV riêng cho từng Nhân viên × Kênh × Vai trò.</p>
-          <div id="cfgMoc"></div></div>
-        <div class="card" id="cfgChungCard"><div class="card-head"><h2>Cấu hình chung</h2></div>
-          <p class="hint" style="margin:0 0 12px;">Hệ số, trần, % thưởng theo vị trí, VAT, mốc điểm — áp dụng cho toàn hệ thống.</p>
-          <div id="cfgChung"></div></div>
+        <div class="pay-subnav ck-nav" id="ckNav">
+          <button class="ck-tab active" data-pane="kenh">Mốc &amp; đơn giá theo kênh</button>
+          <button class="ck-tab" data-pane="chung">Công thức chung</button>
+          <button class="ck-tab" data-pane="le">Ngày lễ</button>
+        </div>
+        <div id="ckPane-kenh"><div class="card" id="cfgKenh"></div></div>
+        <div id="ckPane-chung" style="display:none;">
+          <div class="card" id="cfgChungCard"><div class="card-head"><h2>Công thức chung</h2></div>
+            <p class="hint" style="margin:0 0 14px;">Áp dụng cho <b>mọi kênh, mọi nhân viên</b> ở các tháng chưa chốt lương. Ít khi cần sửa.</p>
+            <div id="cfgChung"></div></div>
+        </div>
+        <div id="ckPane-le" style="display:none;"></div>
       </div>
     </section>
 
