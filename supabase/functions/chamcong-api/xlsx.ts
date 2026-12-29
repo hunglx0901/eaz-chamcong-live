@@ -24,15 +24,12 @@ export async function exportPayrollXlsx(token: string, month: string, filterChan
     const chanSet: Record<string, boolean> = {}; chanFilter.forEach((c) => (chanSet[String(c).toLowerCase()] = true));
     const pass = (ch: unknown) => !chanFilter.length || !!chanSet[String(ch || "").toLowerCase()];
 
-    const cfgRes: any = await getPayrollConfig(token); if (!cfgRes.success) return cfgRes;
+    const cfgRes: any = await getPayrollConfig(token, month); if (!cfgRes.success) return cfgRes;
     const cfg = cfgRes.chung || {};
     const mocDiem = Number(cfg.moc_diem) || 0, pctHost = (Number(cfg.pct_host) || 0) / 100, pctTro = (Number(cfg.pct_tro) || 0) / 100;
     const rateMap: Record<string, any> = {};
     (cfgRes.hourly || []).forEach((h: any) => (rateMap[L(h.name) + "|" + L(h.channel)] = { host: h.host || 0, tro: h.tro || 0 }));
     const getRate = (n: string, ch: string) => rateMap[L(n) + "|" + L(ch)] || rateMap[L(n) + "|"] || { host: 0, tro: 0 };
-    const mocMap: Record<string, any> = {};
-    (cfgRes.moc || []).forEach((m: any) => (mocMap[L(m.name) + "|" + L(m.channel) + "|" + m.role] = { mocGmvh: m.mocGmvh || 0, mocNmv: m.mocNmv || 0 }));
-    const getMoc = (n: string, ch: string, role: string) => mocMap[L(n) + "|" + L(ch) + "|" + role] || { mocGmvh: 0, mocNmv: 0 };
 
     const byChannel: Record<string, any[]> = {}, channelSet: Record<string, boolean> = {};
     const ensureChan = (ch: string) => { if (!byChannel[ch]) byChannel[ch] = []; channelSet[ch] = true; };
@@ -70,19 +67,24 @@ export async function exportPayrollXlsx(token: string, month: string, filterChan
       const htApplied: Record<string, boolean> = {}, lcApplied: Record<string, boolean> = {};
       sorted.forEach((l: any) => {
         const ch = l.channel; if (!pass(ch)) return; ensureChan(ch);
-        const isHost = l.role === "Host", rate = getRate(p.name, ch), moc = getMoc(p.name, ch, l.role), k = ch.toLowerCase();
+        const isHost = l.role === "Host", rate = getRate(p.name, ch), k = ch.toLowerCase();
         let hoTroCh = 0, hoTroNoteCh = "";
         if (hoTroByChan[k] && !htApplied[k]) { hoTroCh = hoTroByChan[k].amount; hoTroNoteCh = hoTroByChan[k].notes.join(" · "); htApplied[k] = true; }
         let lcCh = 0, lcNoteCh = "";
         if (luongCungByChan[k] && !lcApplied[k]) { lcCh = luongCungByChan[k].amount; lcNoteCh = luongCungByChan[k].notes.join(" · "); lcApplied[k] = true; }
         const holNote = (l.holidayDays && l.holidayDays.length)
           ? "Lễ: " + l.holidayDays.map((d: any) => d.date.slice(8, 10) + "/" + d.date.slice(5, 7) + " x" + d.mult + " (" + d.hours + "h)").join(", ") + " (+" + fmtVnd(l.holidayExtra) + "đ)" : "";
+        // mốc lấy từ chính dòng lương (tháng đã chốt giữ đúng mốc lúc chốt)
+        const spNote = l.specialHours ? "Giờ đặc biệt: " + (l.special || []).map((x: any) => x.name + " +" + x.hours + "h").join(", ") + " (+" + fmtVnd(l.specialPay) + "đ)" : "";
+        const rankNote = l.rank ? "Rank " + l.rank + " (mốc tháng tính theo GMV)" : "";
+        const gopNote = l.gop ? "Thưởng tính gộp " + l.gop.channels.length + " kênh: GMV " + fmtVnd(l.gop.gmv) + "đ, " + l.gop.hours + "h, GMV/h " + fmtVnd(l.gop.gmvh) + "đ, NMV " + fmtVnd(l.gop.nmv) + "đ" : "";
+        const gioNote = l.k4 ? "Hệ số giờ live " + l.k4 + " (" + (l.gop ? l.gop.hours : l.hours) + "/" + l.gioMucTieu + "h)" : "";
         byChannel[ch].push({
           hoursPayLine: l.hoursPay, name: p.name, channel: ch, position: isHost ? "Host live" : "LA",
           luongTroLive: rate.tro, luongLive: rate.host, gioTroLive: isHost ? 0 : l.hours, gioLive: isHost ? l.hours : 0,
-          tongLuong: l.hoursPay + lcCh, gmvhMoc: moc.mocGmvh, gmvhThucTe: l.gmvh, k1: l.k1, nmvMoc: moc.mocNmv, nmvThucTe: l.nmv, k2: l.k2,
-          diemMoc: mocDiem, diemThucTe: l.diem || 0, k3: l.k3, tongHeSo: l.tongHeSo, pctLiveChinh: pctHost, pctTroLive: pctTro, thuong: l.thuong,
-          hoTro: hoTroCh, hoTroNote: [hoTroNoteCh, lcNoteCh, holNote].filter(Boolean).join(" · "), tongThuNhap: l.hoursPay + l.thuong + hoTroCh + lcCh,
+          tongLuong: l.hoursPay + lcCh, gmvhMoc: l.mocGmvh || 0, gmvhThucTe: l.gmvh, k1: l.k1, nmvMoc: l.mocNmv || 0, nmvThucTe: l.nmv, k2: l.k2,
+          diemMoc: l.mocDiem || mocDiem, diemThucTe: l.diem || 0, k3: l.k3, tongHeSo: l.tongHeSo, pctLiveChinh: pctHost, pctTroLive: pctTro, thuong: l.thuong,
+          hoTro: hoTroCh, hoTroNote: [hoTroNoteCh, lcNoteCh, holNote, spNote, rankNote, gopNote, gioNote].filter(Boolean).join(" · "), tongThuNhap: l.hoursPay + l.thuong + hoTroCh + lcCh,
         });
       });
       Object.keys({ ...hoTroByChan, ...luongCungByChan }).forEach((k) => {

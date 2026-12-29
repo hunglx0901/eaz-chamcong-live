@@ -347,6 +347,28 @@ async function gmvDropWarn(channel: string, ngay: string, nowMin: number, exclud
   return "";
 }
 
+/** Tự ghi nhận kênh vừa làm vào tài khoản nhân viên. */
+async function addMyChannel(auth: Auth, channel: string): Promise<string[] | null> {
+  try {
+    const u = await sql`select kenh from chamcong.users where lower(trim(username))=${L(auth.username)}`;
+    if (!u.length) return null;
+    const cur = splitChannels(u[0].kenh);
+    if (!cur.map((c) => c.toLowerCase()).includes(L(channel))) {
+      cur.push(channel.trim()); await sql`update chamcong.users set kenh=${cur.join("|")} where lower(trim(username))=${L(auth.username)}`;
+    }
+    return cur;
+  } catch { return null; }
+}
+async function alertHostOverlap(id: string, name: string, channel: string, position: string) {
+  if (position !== "Host Live") return;
+  const o = await sql`select ten,kenh from chamcong.ca_live where vi_tri='Host Live' and trim(coalesce(ket_thuc,''))='' and id<>${id}`;
+  const msgs: string[] = [], nm = L(name), ch = L(channel);
+  const sc = o.find((r) => L(r.kenh) === ch && L(r.ten) !== nm), sp = o.find((r) => L(r.ten) === nm && L(r.kenh) !== ch);
+  if (sc) msgs.push(`Kênh <b>${esc(channel)}</b> đang có 2 Host Live cùng lúc: ${esc(sc.ten)} &amp; ${esc(name)}.`);
+  if (sp) msgs.push(`<b>${esc(name)}</b> đang Host Live ở 2 kênh cùng lúc: ${esc(sp.kenh)} &amp; ${esc(channel)}.`);
+  if (msgs.length) await sendTelegram("🔴 <b>CẢNH BÁO TRÙNG HOST LIVE</b>\n" + msgs.join("\n"));
+}
+
 export async function checkIn(token: string, rec: any, photoB64: string) {
   const auth = await verifyToken(token); if (!auth) return authErr();
   if (auth.role !== "staff") return fail("Chức năng chấm công chỉ dành cho Nhân viên.");
@@ -368,28 +390,10 @@ export async function checkIn(token: string, rec: any, photoB64: string) {
   await sql`insert into chamcong.ca_live(id,ngay,ten,vi_tri,kenh,bat_dau,ket_thuc,gio_live,gmv,ghi_chu,tao_luc,gmv_dau,gmv_cuoi,anh_dau,anh_cuoi)
     values(${id},${todayStr()},${String(rec.name).trim()},${rec.position},${rec.channel},${inTime},'',0,0,${String(rec.note || "").trim()},${nowString()},${gs},0,${photo},'')`;
   await ensureStaff(rec.name);
-  // tự thêm kênh vào tài khoản
-  let newChans: string[] | null = null;
-  try {
-    const u = await sql`select kenh from chamcong.users where lower(trim(username))=${L(auth.username)}`;
-    if (u.length) {
-      const cur = splitChannels(u[0].kenh);
-      if (!cur.map((c) => c.toLowerCase()).includes(String(rec.channel).toLowerCase())) {
-        cur.push(String(rec.channel).trim()); await sql`update chamcong.users set kenh=${cur.join("|")} where lower(trim(username))=${L(auth.username)}`;
-      }
-      newChans = cur;
-    }
-  } catch { /* bỏ qua */ }
+  const newChans = await addMyChannel(auth, String(rec.channel));
   try {
     await sendTelegram(`✅ <b>CHECK-IN</b>\n👤 ${esc(String(rec.name).trim())} · ${esc(rec.position)}\n📺 ${esc(rec.channel)}\n🕐 ${inTime}`);
-    if (rec.position === "Host Live") {
-      const o = await sql`select ten,kenh from chamcong.ca_live where vi_tri='Host Live' and trim(coalesce(ket_thuc,''))='' and id<>${id}`;
-      const msgs: string[] = []; const nm = L(rec.name), ch = L(rec.channel);
-      const sc = o.find((r) => L(r.kenh) === ch && L(r.ten) !== nm); const sp = o.find((r) => L(r.ten) === nm && L(r.kenh) !== ch);
-      if (sc) msgs.push(`Kênh <b>${esc(rec.channel)}</b> đang có 2 Host Live cùng lúc: ${esc(sc.ten)} &amp; ${esc(rec.name)}.`);
-      if (sp) msgs.push(`<b>${esc(rec.name)}</b> đang Host Live ở 2 kênh cùng lúc: ${esc(sp.kenh)} &amp; ${esc(rec.channel)}.`);
-      if (msgs.length) await sendTelegram("🔴 <b>CẢNH BÁO TRÙNG HOST LIVE</b>\n" + msgs.join("\n"));
-    }
+    await alertHostOverlap(id, String(rec.name), String(rec.channel), String(rec.position));
   } catch { /* bỏ qua */ }
   return ok({ id, channels: newChans });
 }
@@ -418,6 +422,61 @@ export async function checkOut(token: string, shiftId: string, gmvEnd: number, p
   await sql`update chamcong.ca_live set ket_thuc=${end}, gio_live=${computeHours(start, end)}, gmv=${ge - gs}, gmv_cuoi=${ge}, anh_cuoi=${photo} where id=${shiftId}`;
   try { await sendTelegram(`🏁 <b>CHECK-OUT</b>\n👤 ${esc(s.ten)}\n📺 ${esc(s.kenh)}\n🕐 ${esc(start)} – ${esc(end)}\n💰 GMV ca: ${fmtVnd(ge - gs)}đ`); } catch { /* bỏ qua */ }
   return ok();
+}
+
+/** Chuyển kênh (hoặc đổi vị trí) không cần check-out: kết thúc ca cũ và mở ca mới ở CÙNG một mốc giờ,
+    làm tròn tới 15 phút gần nhất, nên tổng giờ làm không bị hụt. */
+export async function switchChannel(token: string, shiftId: string, rec: any, photoEnd: string, photoStart: string) {
+  const auth = await verifyToken(token); if (!auth) return authErr();
+  if (auth.role !== "staff") return fail("Chức năng chấm công chỉ dành cho Nhân viên.");
+  rec = rec || {};
+  const r = await sql`select * from chamcong.ca_live where id=${shiftId}`;
+  if (!r.length) return fail("Không tìm thấy ca.");
+  const s = r[0], channel = String(rec.channel || "").trim(), position = String(rec.position || "").trim();
+  if (L(s.ten) !== L(auth.staff)) return denyErr();
+  if (String(s.ket_thuc || "").trim()) return fail("Ca này đã check-out rồi. Tải lại trang giúp nhé.");
+  if (!channel) return fail("Vui lòng chọn kênh mới.");
+  if (!position) return fail("Vui lòng chọn vị trí mới.");
+  const same = L(channel) === L(s.kenh);
+  if (same && position === String(s.vi_tri)) return fail("Kênh và vị trí mới đang giống ca hiện tại.");
+  if (!(await sql`select 1 from chamcong.kenh where lower(trim(ten))=${L(channel)}`).length) return fail(`Kênh "${channel}" không tồn tại.`);
+  if (!photoEnd) return fail("Cần chụp ảnh GMV cuối của kênh đang làm.");
+  if (!same && !photoStart) return fail("Cần chụp ảnh GMV đầu của kênh mới.");
+  const gs = num(s.gmv_dau), ge = num(rec.gmvEnd), gs2 = same ? ge : num(rec.gmvStart);
+  if (ge < gs) return fail("GMV cuối của kênh đang làm phải ≥ GMV đầu ca.");
+
+  const now = hhmmToMin(timeStr()), t = Math.round(now / 15) * 15, today = todayStr();
+  const at = String(Math.floor((t % 1440) / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0");
+  const newDate = t >= 1440 ? new Date(Date.parse(today + "T00:00:00Z") + 86400000).toISOString().slice(0, 10) : today;
+  const start = asTimeStr(s.bat_dau), hours = computeHours(start, at);
+  const age = (Date.parse(nowString().replace(" ", "T") + "Z") - Date.parse(String(s.tao_luc).replace(" ", "T") + "Z")) / 3600000;
+  if (age > 13) return fail("Ca này mở đã quá 13 giờ, có thể bạn quên check-out. Hãy check-out rồi gửi yêu cầu sửa giờ.");
+  if (!(hours > 0) || hours > 13) return fail("Ca hiện tại chưa đủ 15 phút nên chưa chuyển được. Nếu chọn nhầm kênh lúc check-in, hãy gửi yêu cầu sửa ca.");
+
+  if (!rec.confirmGmv) {
+    try {
+      const ngay = s.ngay ? new Date(s.ngay).toISOString().slice(0, 10) : today;
+      const w = [await gmvDropWarn(String(s.kenh), ngay, now + (ngay !== today ? 1440 : 0), shiftId, ge, "cuối")];
+      if (!same) w.push(await gmvDropWarn(channel, today, now, null, gs2, "đầu"));
+      const warn = w.filter(Boolean).join("\n\n");
+      if (warn) return { success: false, needConfirm: true, warn };
+    } catch { /* lỗi kiểm tra không được chặn chấm công */ }
+  }
+  const pOut = await savePhoto(photoEnd, "out"), pIn = await savePhoto(same ? photoEnd : photoStart, "in"), id = crypto.randomUUID();
+  const done = await sql.begin(async (tx: any) => {
+    const u = await tx`update chamcong.ca_live set ket_thuc=${at}, gio_live=${hours}, gmv=${ge - gs}, gmv_cuoi=${ge}, anh_cuoi=${pOut} where id=${shiftId} and trim(coalesce(ket_thuc,''))='' returning 1`;
+    if (!u.length) return false; // bấm 2 lần: lần sau không tạo thêm ca
+    await tx`insert into chamcong.ca_live(id,ngay,ten,vi_tri,kenh,bat_dau,ket_thuc,gio_live,gmv,ghi_chu,tao_luc,gmv_dau,gmv_cuoi,anh_dau,anh_cuoi)
+      values(${id},${newDate},${String(s.ten).trim()},${position},${channel},${at},'',0,0,'',${nowString()},${gs2},0,${pIn},'')`;
+    return true;
+  });
+  if (!done) { await deletePhoto(pOut); await deletePhoto(pIn); return fail("Ca này vừa được chuyển hoặc check-out rồi. Tải lại trang giúp nhé."); }
+  const channels = await addMyChannel(auth, channel);
+  try {
+    await sendTelegram(`🔁 <b>CHUYỂN KÊNH</b>\n👤 ${esc(s.ten)}\n📺 ${esc(s.kenh)} (${esc(s.vi_tri)}) ${esc(start)} – ${at} · GMV ca: ${fmtVnd(ge - gs)}đ\n➡️ ${esc(channel)} (${esc(position)}) từ ${at}`);
+    await alertHostOverlap(id, String(s.ten), channel, position);
+  } catch { /* bỏ qua */ }
+  return ok({ id, at, channels });
 }
 
 export const getDatabaseUrl = async (_t: string) => ({ success: false });

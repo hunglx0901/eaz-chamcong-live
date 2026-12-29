@@ -1,6 +1,6 @@
-import { sql, Auth, ok, fail, authErr, denyErr, verifyToken, leadChannelsLower, leadHasChannel, nowString, esc, fmtVnd, sendTelegram } from "./lib.ts";
+import { sql, Auth, ok, fail, authErr, denyErr, verifyToken, leadChannelsLower, leadHasChannel, nowString, todayStr, esc, fmtVnd, sendTelegram } from "./lib.ts";
 import { leadStaffSet } from "./group1.ts";
-import { buildCfg, computeRaw, filterPayrollList, buildAllowedChanSet, PayInput } from "./payroll.ts";
+import { buildCfg, computeRaw, filterPayrollList, buildAllowedChanSet, PayInput, effective, mocKey, splitIds, ALL_CHAN } from "./payroll.ts";
 
 const L = (s: unknown) => String(s ?? "").trim().toLowerCase();
 const num = (v: unknown) => Number(v) || 0;
@@ -48,22 +48,23 @@ async function readSnapshot(month: string) {
     };
   });
 }
-async function loadBase() {
-  const [chung, hourly, moc, hoanHuy, diem, hoTro, luongCung, probation, holidays] = await Promise.all([
-    sql`select khoa, gia_tri from chamcong.thuong_chung`,
-    sql`select ten, kenh, don_gia_host, don_gia_tro from chamcong.luong_gio`,
-    sql`select ten, kenh, vai_tro, moc_gmvh, moc_nmv, gmv_toi_thieu from chamcong.thuong_moc`,
-    sql`select thang, ty_le from chamcong.hoan_huy`,
-    sql`select thang, ten, diem from chamcong.diem_thang`,
-    sql`select thang, ten, kenh, so_tien, ghi_chu from chamcong.thuong_ho_tro order by ctid`,
-    sql`select thang, ten, kenh, so_tien, ghi_chu from chamcong.luong_cung_thang order by ctid`,
-    sql`select thang, ten, kenh, so_tien, ghi_chu from chamcong.luong_thu_viec order by ctid`,
-    sql`select ngay, he_so from chamcong.ngay_le`,
+// q = sql (ngoài giao dịch) hoặc tx (trong giao dịch, thấy dữ liệu vừa ghi)
+async function loadBase(q: any = sql) {
+  const [chung, hourly, moc, hoanHuy, diem, hoTro, luongCung, probation, holidays, ranks, slots, nvThuong] = await Promise.all([
+    q`select khoa, gia_tri from chamcong.thuong_chung`,
+    q`select ten, kenh, don_gia_host, don_gia_tro from chamcong.luong_gio`,
+    q`select thang, ten, kenh, vai_tro, rank_id, moc_gmvh, moc_nmv, gmv_toi_thieu, gio_muc_tieu from chamcong.moc_nv`,
+    q`select thang, ty_le from chamcong.hoan_huy`,
+    q`select thang, ten, diem from chamcong.diem_thang`,
+    q`select thang, ten, kenh, so_tien, ghi_chu from chamcong.thuong_ho_tro order by ctid`,
+    q`select thang, ten, kenh, so_tien, ghi_chu from chamcong.luong_cung_thang order by ctid`,
+    q`select thang, ten, kenh, so_tien, ghi_chu from chamcong.luong_thu_viec order by ctid`,
+    q`select ngay, he_so from chamcong.ngay_le`,
+    q`select id, thang, ten, vai_tro, mo_ta, moc_gmv, moc_gmvh, gio_muc_tieu, moc_diem, gmv_toi_thieu, thu_tu, an from chamcong.rank_thuong`,
+    q`select id, thang, ten, tu, den, cong_gio, an from chamcong.gio_dac_biet`,
+    q`select thang, ten, gop_kenh, gio_db from chamcong.nv_thuong`,
   ]);
-  return {
-    cfg: buildCfg(chung as any), hourly: hourly as any, moc: moc as any, hoanHuy: hoanHuy as any, diem: diem as any,
-    hoTro: hoTro as any, luongCung: luongCung as any, probation: probation as any, holidays: holidays as any,
-  };
+  return { cfg: buildCfg(chung as any), hourly, moc, hoanHuy, diem, hoTro, luongCung, probation, holidays, ranks, slots, nvThuong } as any;
 }
 async function loadShifts(months: string[]) {
   const from = months.slice().sort()[0] + "-01", to = nextMonthStr(months.slice().sort().slice(-1)[0]) + "-01";
@@ -131,10 +132,14 @@ export async function computePayrollWithPrev(token: string, month: string, filte
 }
 
 /* ---------- cấu hình ---------- */
-export async function getPayrollConfig(token: string) {
+const curMonth = () => todayStr().slice(0, 7);
+/** month: tháng cần xem cấu hình (mặc định tháng hiện tại). Mốc, rank, giờ đặc biệt, gộp kênh lấy theo tháng này. */
+export async function getPayrollConfig(token: string, month?: string) {
   const auth = await verifyToken(token); if (!auth) return authErr();
+  if (auth.role === "staff") return denyErr();
   try {
-    const base = await loadBase();
+    month = MONTH_RE.test(String(month || "")) ? String(month) : curMonth();
+    const [base, locks] = await Promise.all([loadBase(), readLocks()]);
     let scopeNames: Record<string, boolean> | null = null, scopeChannels: Record<string, boolean> | null = null;
     if (auth.role === "lead") { scopeNames = await leadStaffSet(auth); scopeChannels = {}; leadChannelsLower(auth).forEach((c) => (scopeChannels![c] = true)); }
     const hourly: any[] = [];
@@ -145,12 +150,19 @@ export async function getPayrollConfig(token: string) {
       hourly.push({ name: nm, channel: ch, host: num(r.don_gia_host), tro: num(r.don_gia_tro) });
     });
     const moc: any[] = [];
-    base.moc.forEach((r: any) => {
+    Object.values(effective(base.moc as any[], month, mocKey as any)).forEach((r: any) => {
       if (!r.ten) return; const nm = String(r.ten).trim(), ch = String(r.kenh).trim();
       if (scopeNames && !scopeNames[nm.toLowerCase()]) return;
-      if (scopeChannels && !scopeChannels[ch.toLowerCase()]) return;
-      moc.push({ name: nm, channel: ch, role: String(r.vai_tro), mocGmvh: num(r.moc_gmvh), mocNmv: num(r.moc_nmv), minGmv: num(r.gmv_toi_thieu) });
+      if (ch !== ALL_CHAN && scopeChannels && !scopeChannels[ch.toLowerCase()]) return;
+      moc.push({ name: nm, channel: ch, role: String(r.vai_tro), rankId: String(r.rank_id || ""), mocGmvh: num(r.moc_gmvh), mocNmv: num(r.moc_nmv), minGmv: num(r.gmv_toi_thieu), gio: num(r.gio_muc_tieu) });
     });
+    const ranks = Object.values(effective(base.ranks as any[], month, (r: any) => String(r.id))).filter((r: any) => !r.an)
+      .map((r: any) => ({ id: String(r.id), name: String(r.ten), role: String(r.vai_tro || ""), desc: String(r.mo_ta || ""), mocGmv: num(r.moc_gmv), mocGmvh: num(r.moc_gmvh), gio: num(r.gio_muc_tieu), diem: num(r.moc_diem), minGmv: num(r.gmv_toi_thieu), order: num(r.thu_tu) }))
+      .sort((x, y) => x.order - y.order || x.name.localeCompare(y.name, "vi"));
+    const slots = Object.values(effective(base.slots as any[], month, (r: any) => String(r.id))).filter((r: any) => !r.an)
+      .map((r: any) => ({ id: String(r.id), name: String(r.ten), from: String(r.tu), to: String(r.den), add: num(r.cong_gio) })).sort((x, y) => x.from.localeCompare(y.from));
+    const nv = Object.values(effective(base.nvThuong as any[], month, (r: any) => L(r.ten))).filter((r: any) => !scopeNames || scopeNames[L(r.ten)])
+      .map((r: any) => ({ name: String(r.ten).trim(), gop: !!r.gop_kenh, slots: splitIds(r.gio_db) }));
     const sc = await sql`select distinct regexp_replace(trim(ten),'\s+',' ','g') nm, regexp_replace(trim(kenh),'\s+',' ','g') ch from chamcong.ca_live where coalesce(trim(ten),'')<>'' and coalesce(trim(kenh),'')<>''`;
     const staffChannels: Record<string, { name: string; channels: Record<string, boolean> }> = {};
     sc.forEach((r: any) => {
@@ -160,7 +172,7 @@ export async function getPayrollConfig(token: string) {
       (staffChannels[nl] = staffChannels[nl] || { name: nm, channels: {} }).channels[ch] = true;
     });
     const staffChannelList = Object.values(staffChannels).map((v) => ({ name: v.name, channels: Object.keys(v.channels).sort() })).sort((a, b) => a.name.localeCompare(b.name, "vi"));
-    return { success: true, chung: base.cfg, hourly, moc, staffChannels: staffChannelList,
+    return { success: true, month, locked: !!locks[month], chung: base.cfg, hourly, moc, ranks, slots, nv, staffChannels: staffChannelList,
       scopeNames: scopeNames ? Object.keys(scopeNames) : null, scopeChannels: scopeChannels ? Object.keys(scopeChannels) : null };
   } catch (e) { return fail("Lỗi đọc cấu hình lương: " + (e as Error).message); }
 }
@@ -196,7 +208,14 @@ export async function deleteLuongGio(token: string, name: string, channel: strin
   } catch (e) { return fail("Lỗi xoá đơn giá: " + (e as Error).message); }
 }
 
-export async function saveThuongMoc(token: string, name: string, channel: string, role: string, mocGmvh: number, mocNmv: number, minGmv?: number) {
+/** Tháng bắt đầu áp dụng thay đổi: phải là tháng chưa chốt. */
+async function editMonth(month: unknown): Promise<{ month: string; err?: string }> {
+  const m = MONTH_RE.test(String(month || "")) ? String(month) : curMonth();
+  return (await readLocks())[m] ? { month: m, err: `Tháng ${m} đã chốt lương. Chọn tháng khác để áp dụng thay đổi.` } : { month: m };
+}
+
+/** channel="*": mốc của người tính gộp mọi kênh (chỉ Owner vì ảnh hưởng cả kênh của Lead khác). */
+export async function saveThuongMoc(token: string, name: string, channel: string, role: string, mocGmvh: number, mocNmv: number, minGmv?: number, opt?: { rankId?: string; gio?: number; month?: string }) {
   const auth = await verifyToken(token); if (!auth) return authErr();
   if (!(await canEditName(auth, name))) return denyErr();
   if (auth.role === "lead" && !leadHasChannel(auth, channel)) return denyErr();
@@ -204,14 +223,114 @@ export async function saveThuongMoc(token: string, name: string, channel: string
     name = String(name || "").trim(); channel = String(channel || "").trim();
     role = String(role) === "Host" ? "Host" : "Tro";
     if (!name || !channel) return fail("Thiếu tên hoặc kênh.");
+    const em = await editMonth(opt?.month); if (em.err) return fail(em.err);
+    const m = em.month, rankId = String(opt?.rankId || "");
+    const old: any = effective((await sql`select * from chamcong.moc_nv where lower(trim(ten))=${L(name)} and lower(trim(kenh))=${L(channel)} and vai_tro=${role}`) as any, m, mocKey as any)[mocKey({ ten: name, kenh: channel, vai_tro: role })];
+    const gio = opt ? num(opt.gio) : num(old?.gio_muc_tieu); // bản web cũ không gửi opt: giữ giá trị đang có
+    const rk = opt ? rankId : String(old?.rank_id || "");
+    if (rk) {
+      const cur: any = effective((await sql`select * from chamcong.rank_thuong where id=${rk}`) as any, m, (r: any) => String(r.id))[rk];
+      if (!cur || cur.an) return fail("Rank này không còn tồn tại, tải lại trang rồi chọn lại.");
+      if (cur.vai_tro && cur.vai_tro !== role) return fail(`Rank "${cur.ten}" không dùng cho vị trí này.`);
+    }
     await sql.begin(async (tx: any) => {
       await lockTx(tx);
-      const u = await tx`update chamcong.thuong_moc set ten=${name}, kenh=${channel}, moc_gmvh=${num(mocGmvh)}, moc_nmv=${num(mocNmv)}, gmv_toi_thieu=${num(minGmv)}
-        where lower(trim(ten))=${L(name)} and lower(trim(kenh))=${L(channel)} and vai_tro=${role} returning 1`;
-      if (!u.length) await tx`insert into chamcong.thuong_moc(ten,kenh,vai_tro,moc_gmvh,moc_nmv,gmv_toi_thieu) values(${name},${channel},${role},${num(mocGmvh)},${num(mocNmv)},${num(minGmv)})`;
+      const u = await tx`update chamcong.moc_nv set ten=${name}, kenh=${channel}, rank_id=${rk}, moc_gmvh=${num(mocGmvh)}, moc_nmv=${num(mocNmv)}, gmv_toi_thieu=${num(minGmv)}, gio_muc_tieu=${gio}, nguoi=${auth.username}, luc=now()
+        where thang=${m} and lower(trim(ten))=${L(name)} and lower(trim(kenh))=${L(channel)} and vai_tro=${role} returning 1`;
+      if (!u.length) await tx`insert into chamcong.moc_nv(thang,ten,kenh,vai_tro,rank_id,moc_gmvh,moc_nmv,gmv_toi_thieu,gio_muc_tieu,nguoi) values(${m},${name},${channel},${role},${rk},${num(mocGmvh)},${num(mocNmv)},${num(minGmv)},${gio},${auth.username})`;
     });
     return ok();
   } catch (e) { return fail("Lỗi lưu mốc thưởng: " + (e as Error).message); }
+}
+
+/** Gộp kênh + giờ đặc biệt theo từng nhân sự; items gửi được nhiều người 1 lần. Lead chỉ gắn giờ đặc biệt cho người của mình. */
+export async function saveNvThuong(token: string, month: string, items: { name: string; gop?: boolean; slots?: string[] }[]) {
+  const auth = await verifyToken(token); if (!auth) return authErr();
+  if (auth.role !== "owner" && auth.role !== "lead") return denyErr();
+  try {
+    items = (Array.isArray(items) ? items : []).filter((x) => x && String(x.name || "").trim());
+    if (!items.length) return fail("Chưa chọn nhân sự.");
+    const em = await editMonth(month); if (em.err) return fail(em.err);
+    const m = em.month, set = auth.role === "lead" ? await leadStaffSet(auth) : null;
+    if (set && items.some((x) => !set[L(x.name)])) return denyErr();
+    if (set && items.some((x) => x.gop !== undefined)) return fail("Chỉ Owner được bật/tắt tính gộp kênh.");
+    await sql.begin(async (tx: any) => {
+      await lockTx(tx);
+      const cur: any = effective((await tx`select thang, ten, gop_kenh, gio_db from chamcong.nv_thuong`) as any, m, (r: any) => L(r.ten));
+      for (const it of items) {
+        const nm = String(it.name).trim(), o = cur[L(nm)];
+        const gop = it.gop !== undefined ? !!it.gop : !!o?.gop_kenh, db = it.slots ? it.slots.map(String).join("|") : String(o?.gio_db || "");
+        const u = await tx`update chamcong.nv_thuong set gop_kenh=${gop}, gio_db=${db}, nguoi=${auth.username}, luc=now() where thang=${m} and lower(trim(ten))=${L(nm)} returning 1`;
+        if (!u.length) await tx`insert into chamcong.nv_thuong(thang,ten,gop_kenh,gio_db,nguoi) values(${m},${nm},${gop},${db},${auth.username})`;
+      }
+    });
+    return ok({ saved: items.length });
+  } catch (e) { return fail("Lỗi lưu cấu hình nhân sự: " + (e as Error).message); }
+}
+
+export async function saveRank(token: string, month: string, it: any) {
+  const auth = await verifyToken(token); if (!auth) return authErr();
+  if (auth.role !== "owner") return denyErr();
+  try {
+    it = it || {}; const name = String(it.name || "").trim(), role = it.role === "Host" || it.role === "Tro" ? it.role : "";
+    if (!name) return fail("Thiếu tên rank.");
+    const em = await editMonth(month); if (em.err) return fail(em.err);
+    const m = em.month, id = String(it.id || "") || "r-" + crypto.randomUUID().slice(0, 8);
+    const cur: any = effective((await sql`select id, thang, ten, an, thu_tu from chamcong.rank_thuong`) as any, m, (r: any) => String(r.id));
+    if (Object.values(cur).some((r: any) => !r.an && r.id !== id && L(r.ten) === L(name))) return fail(`Đã có rank tên "${name}".`);
+    if (role) {
+      const lech = Object.values(effective((await sql`select thang, ten, kenh, vai_tro, rank_id from chamcong.moc_nv`) as any, m, mocKey as any)).filter((r: any) => r.rank_id === id && r.vai_tro !== role);
+      if (lech.length) return fail(`Rank đang gán cho ${lech.length} dòng ở vị trí khác, đổi rank cho họ trước.`);
+    }
+    const order = cur[id] ? num(cur[id].thu_tu) : 1 + Math.max(0, ...Object.values(cur).map((r: any) => num(r.thu_tu)));
+    const v = { g: num(it.mocGmv), h: num(it.mocGmvh), gio: num(it.gio), d: num(it.diem), min: num(it.minGmv) };
+    await sql`insert into chamcong.rank_thuong(id,thang,ten,vai_tro,mo_ta,moc_gmv,moc_gmvh,gio_muc_tieu,moc_diem,gmv_toi_thieu,thu_tu,nguoi)
+      values(${id},${m},${name},${role},${String(it.desc || "").trim()},${v.g},${v.h},${v.gio},${v.d},${v.min},${order},${auth.username})
+      on conflict (id,thang) do update set ten=excluded.ten, vai_tro=excluded.vai_tro, mo_ta=excluded.mo_ta, moc_gmv=excluded.moc_gmv, moc_gmvh=excluded.moc_gmvh,
+        gio_muc_tieu=excluded.gio_muc_tieu, moc_diem=excluded.moc_diem, gmv_toi_thieu=excluded.gmv_toi_thieu, an=false, nguoi=excluded.nguoi, luc=now()`;
+    return ok({ id });
+  } catch (e) { return fail("Lỗi lưu rank: " + (e as Error).message); }
+}
+export async function deleteRank(token: string, month: string, id: string) {
+  const auth = await verifyToken(token); if (!auth) return authErr();
+  if (auth.role !== "owner") return denyErr();
+  try {
+    const em = await editMonth(month); if (em.err) return fail(em.err);
+    const all = (await sql`select thang, ten, kenh, vai_tro, rank_id from chamcong.moc_nv`) as any[];
+    const using = [...new Set([...Object.values(effective(all as any, em.month, mocKey as any)), ...all.filter((r) => String(r.thang) > em.month)].filter((r: any) => r.rank_id === id).map((r: any) => String(r.ten)))];
+    if (using.length) return fail(`Rank đang gán cho ${using.length} người (${using.slice(0, 3).join(", ")}${using.length > 3 ? "…" : ""}). Đổi rank cho họ trước rồi xoá.`);
+    const r = await sql`insert into chamcong.rank_thuong(id,thang,ten,vai_tro,an,nguoi) select id, ${em.month}, ten, vai_tro, true, ${auth.username} from chamcong.rank_thuong where id=${id} order by thang desc limit 1
+      on conflict (id,thang) do update set an=true, nguoi=excluded.nguoi, luc=now() returning 1`;
+    return r.length ? ok() : fail("Không tìm thấy rank.");
+  } catch (e) { return fail("Lỗi xoá rank: " + (e as Error).message); }
+}
+
+const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
+export async function saveGioDacBiet(token: string, month: string, it: any) {
+  const auth = await verifyToken(token); if (!auth) return authErr();
+  if (auth.role !== "owner") return denyErr();
+  try {
+    it = it || {}; const tu = String(it.from || ""), den = String(it.to || "") === "00:00" ? "24:00" : String(it.to || ""), add = Number(it.add);
+    if (!HM.test(tu) || !(HM.test(den) || den === "24:00") || tu === den) return fail("Khung giờ không hợp lệ.");
+    if (!(add > 0) || add > 5) return fail("Số giờ cộng thêm phải lớn hơn 0 và không quá 5.");
+    const em = await editMonth(month); if (em.err) return fail(em.err);
+    const id = String(it.id || "") || "gdb-" + crypto.randomUUID().slice(0, 8), name = String(it.name || "").trim() || `${tu}–${den}`;
+    await sql`insert into chamcong.gio_dac_biet(id,thang,ten,tu,den,cong_gio,nguoi) values(${id},${em.month},${name},${tu},${den},${add},${auth.username})
+      on conflict (id,thang) do update set ten=excluded.ten, tu=excluded.tu, den=excluded.den, cong_gio=excluded.cong_gio, an=false, nguoi=excluded.nguoi, luc=now()`;
+    return ok({ id });
+  } catch (e) { return fail("Lỗi lưu giờ đặc biệt: " + (e as Error).message); }
+}
+export async function deleteGioDacBiet(token: string, month: string, id: string) {
+  const auth = await verifyToken(token); if (!auth) return authErr();
+  if (auth.role !== "owner") return denyErr();
+  try {
+    const em = await editMonth(month); if (em.err) return fail(em.err);
+    const using = Object.values(effective((await sql`select thang, ten, gio_db from chamcong.nv_thuong`) as any, em.month, (r: any) => L(r.ten))).filter((r: any) => splitIds(r.gio_db).includes(id));
+    if (using.length) return fail(`Khung giờ này đang gắn cho ${using.length} người. Bỏ gắn trước rồi xoá.`);
+    const r = await sql`insert into chamcong.gio_dac_biet(id,thang,ten,tu,den,cong_gio,an,nguoi) select id, ${em.month}, ten, tu, den, cong_gio, true, ${auth.username} from chamcong.gio_dac_biet where id=${id} order by thang desc limit 1
+      on conflict (id,thang) do update set an=true, nguoi=excluded.nguoi, luc=now() returning 1`;
+    return r.length ? ok() : fail("Không tìm thấy khung giờ.");
+  } catch (e) { return fail("Lỗi xoá giờ đặc biệt: " + (e as Error).message); }
 }
 
 export async function saveThuongChung(token: string, cfg: Record<string, unknown>) {
@@ -295,7 +414,7 @@ export async function saveMonthUpdate(token: string, month: string, ratePct: num
       }
       // Tháng đã chốt (Owner sửa): tính lại từ cấu hình mới và cập nhật snapshot
       if (lk && auth.role === "owner") {
-        const [base, shifts] = await Promise.all([loadBaseTx(tx), loadShiftsTx(tx, month)]);
+        const [base, shifts] = await Promise.all([loadBase(tx), loadShiftsTx(tx, month)]);
         const raw: any = computeRaw(auth as any, month, { ...base, shifts, prevSnapshotForDiem: null, leadStaff: {} } as PayInput, undefined);
         if (raw.success && raw.data && raw.data.length) await writeSnapshot(tx, month, raw.data, auth.username + " (sửa sau chốt)", nowString());
       }
@@ -304,15 +423,6 @@ export async function saveMonthUpdate(token: string, month: string, ratePct: num
   } catch (e) { return fail("Lỗi cập nhật tháng: " + (e as Error).message); }
 }
 // bản đọc trong transaction (thấy dữ liệu vừa ghi)
-async function loadBaseTx(tx: any) {
-  const [chung, hourly, moc, hoanHuy, diem, hoTro, luongCung, probation, holidays] = await Promise.all([
-    tx`select khoa, gia_tri from chamcong.thuong_chung`, tx`select ten, kenh, don_gia_host, don_gia_tro from chamcong.luong_gio`,
-    tx`select ten, kenh, vai_tro, moc_gmvh, moc_nmv, gmv_toi_thieu from chamcong.thuong_moc`, tx`select thang, ty_le from chamcong.hoan_huy`,
-    tx`select thang, ten, diem from chamcong.diem_thang`, tx`select thang, ten, kenh, so_tien, ghi_chu from chamcong.thuong_ho_tro order by ctid`,
-    tx`select thang, ten, kenh, so_tien, ghi_chu from chamcong.luong_cung_thang order by ctid`, tx`select thang, ten, kenh, so_tien, ghi_chu from chamcong.luong_thu_viec order by ctid`,
-    tx`select ngay, he_so from chamcong.ngay_le`]);
-  return { cfg: buildCfg(chung as any), hourly, moc, hoanHuy, diem, hoTro, luongCung, probation, holidays } as any;
-}
 async function loadShiftsTx(tx: any, month: string) {
   return await tx`select ngay::text ngay, ten, vi_tri, kenh, bat_dau, ket_thuc, gio_live, gmv from chamcong.ca_live
     where ngay >= ${month + "-01"}::date and ngay < ${nextMonthStr(month) + "-01"}::date and coalesce(trim(ket_thuc),'') <> '' order by ngay, id`;
@@ -541,8 +651,10 @@ export async function mergeStaff(token: string, oldName: string, newName: string
       // xoá dòng cũ trùng khoá với tên mới, còn lại đổi tên
       counts.hourly += (await tx`delete from chamcong.luong_gio s where lower(trim(s.ten))=${oL} and exists (select 1 from chamcong.luong_gio t where lower(trim(t.ten))=${nL} and lower(trim(coalesce(t.kenh,'')))=lower(trim(coalesce(s.kenh,'')))) returning 1`).length;
       counts.hourly += (await tx`update chamcong.luong_gio set ten=${newName} where lower(trim(ten))=${oL} returning 1`).length;
-      counts.moc += (await tx`delete from chamcong.thuong_moc s where lower(trim(s.ten))=${oL} and exists (select 1 from chamcong.thuong_moc t where lower(trim(t.ten))=${nL} and lower(trim(t.kenh))=lower(trim(s.kenh)) and t.vai_tro=s.vai_tro) returning 1`).length;
-      counts.moc += (await tx`update chamcong.thuong_moc set ten=${newName} where lower(trim(ten))=${oL} returning 1`).length;
+      counts.moc += (await tx`delete from chamcong.moc_nv s where lower(trim(s.ten))=${oL} and exists (select 1 from chamcong.moc_nv t where lower(trim(t.ten))=${nL} and t.thang=s.thang and lower(trim(t.kenh))=lower(trim(s.kenh)) and t.vai_tro=s.vai_tro) returning 1`).length;
+      counts.moc += (await tx`update chamcong.moc_nv set ten=${newName} where lower(trim(ten))=${oL} returning 1`).length;
+      await tx`delete from chamcong.nv_thuong s where lower(trim(s.ten))=${oL} and exists (select 1 from chamcong.nv_thuong t where lower(trim(t.ten))=${nL} and t.thang=s.thang)`;
+      await tx`update chamcong.nv_thuong set ten=${newName} where lower(trim(ten))=${oL}`;
       counts.diem += (await tx`delete from chamcong.diem_thang s where lower(trim(s.ten))=${oL} and exists (select 1 from chamcong.diem_thang t where lower(trim(t.ten))=${nL} and t.thang=s.thang) returning 1`).length;
       counts.diem += (await tx`update chamcong.diem_thang set ten=${newName} where lower(trim(ten))=${oL} returning 1`).length;
       counts.hoTro = (await tx`update chamcong.thuong_ho_tro set ten=${newName} where lower(trim(ten))=${oL} returning 1`).length;

@@ -10,9 +10,9 @@ const CORS = {
 };
 const PUBLIC = ["login","whoami","changeMyPassword","listUsers","createUser","updateUser","resetPassword","deleteUser","setMyChannels",
   "getStaff","addStaff","deleteStaff","getChannels","addChannel","deleteChannel","getShifts","addShift","updateShift","deleteShift",
-  "getShiftPhoto","checkIn","checkOut","getDatabaseUrl",
+  "getShiftPhoto","checkIn","checkOut","switchChannel","getDatabaseUrl",
   "submitEditRequest","listRequests","approveRequest","rejectRequest","previewImport","importShifts",
-  "getPayrollConfig","saveLuongGio","deleteLuongGio","saveThuongMoc","saveThuongChung","saveHoanHuy","saveDiem","saveMonthUpdate","getMonthLockStatus",
+  "getPayrollConfig","saveLuongGio","deleteLuongGio","saveThuongMoc","saveNvThuong","saveRank","deleteRank","saveGioDacBiet","deleteGioDacBiet","saveThuongChung","saveHoanHuy","saveDiem","saveMonthUpdate","getMonthLockStatus",
   "chotLuongThang","moChotLuongThang","listLuongCungStaff","addLuongCungStaff","updateLuongCungStaff","deleteLuongCungStaff","getLuongCungByMonth","saveLuongCungBatch",
   "computePayroll","computePayrollWithPrev","getProbationByMonth","saveProbationBatch","getHolidays","saveHolidays","mergeStaff","updateStaffCode","exportPayrollXlsx"];
 const FN: Record<string, (...a: any[]) => Promise<unknown>> = {};

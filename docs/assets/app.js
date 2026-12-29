@@ -1894,7 +1894,11 @@
     if($('payView-probation')) $('payView-probation').style.display = (v==='probation') ? '' : 'none';
     if(v==='fixed' && AUTH.role==='owner') renderFixedSalaryMonth();
     if(v==='probation' && AUTH.role==='owner') renderProbationEditor();
-    if(v==='config'){ if($('ckNav')) $('ckNav').style.display = AUTH.role==='owner' ? '' : 'none'; setCkPane('kenh'); renderCfgKenh(true); if(AUTH.role==='owner') renderHolidayList(); }
+    if(v==='config'){
+      setCkPane(CK.pane);
+      if(!state.payCfg || state.payCfg.month !== ckMonth_()) loadPayrollConfig(function(){ renderCfgKenh(true); });
+      if(AUTH.role==='owner') renderHolidayList();
+    }
   }
 
   /* ===================== NGÀY LỄ — NHÂN LƯƠNG GIỜ (tab Cấu hình, chỉ Owner) =====================
@@ -2087,16 +2091,19 @@
     }).withFailureHandler(function(e){ overlay(false); onFailure(e); }).saveProbationBatch(AUTH.token, month, items);
   }
 
+  /** Tải cấu hình thưởng của tháng đang chọn trong mục Cấu hình. */
   function loadPayrollConfig(then){
+    var month = ckMonth_();
     google.script.run.withSuccessHandler(function(res){
       if(authGate(res)) return;
       if(!res||!res.success){ toast((res&&res.error)||'Không đọc được cấu hình lương.', true); if(then) then(); return; }
       // FIX: Lưu scopeNames + scopeChannels để Lead filter đúng nhân sự / kênh trong phạm vi mình
-      state.payCfg = { chung:res.chung||{}, hourly:res.hourly||[], moc:res.moc||[], scopeNames:res.scopeNames||null, scopeChannels:res.scopeChannels||null };
+      if(month !== ckMonth_()){ if(then) then(); return; } // đã đổi sang tháng khác trong lúc chờ
+      state.payCfg = { month:month, locked:!!res.locked, chung:res.chung||{}, hourly:res.hourly||[], moc:res.moc||[], ranks:res.ranks||[], slots:res.slots||[], nv:res.nv||[], scopeNames:res.scopeNames||null, scopeChannels:res.scopeChannels||null };
       state.payCfgAt = Date.now();
       renderCfgKenh(); renderCfgChung(); renderCkWarn();
       if(then) then();
-    }).withFailureHandler(function(e){ toast('Lỗi cấu hình lương: '+((e&&e.message)||e), true); if(then) then(); }).getPayrollConfig(AUTH.token);
+    }).withFailureHandler(function(e){ toast('Lỗi cấu hình lương: '+((e&&e.message)||e), true); if(then) then(); }).getPayrollConfig(AUTH.token, month);
   }
 
   /** TỐI ƯU: tính lương tháng hiện tại + lấy tổng hợp tháng trước (để so sánh) SONG SONG —
@@ -2127,7 +2134,7 @@
    * Chuyển tab qua lại không còn gọi lại server + chặn màn hình: hiện NGAY kết quả đã có, rồi tự làm mới ngầm
    * nếu đã cũ (>20 giây). Mọi thao tác ghi dữ liệu gọi invalidatePayCache() để lần sau tính lại đúng. */
   function payCacheKey_(month){ return month + '|' + (state.payChannelFilter||[]).slice().sort().join(',') + '|' + AUTH.role; }
-  function invalidatePayCache(){ state.payCache = null; state.payCacheVer = (state.payCacheVer||0) + 1; state.payCfgAt = 0; }
+  function invalidatePayCache(){ state.payCache = null; state.payCacheVer = (state.payCacheVer||0) + 1; state.payCfgAt = 0; state.cfgBy = {}; }
   function savePayCache_(month){
     state.payCache = { key: payCacheKey_(month), at: Date.now(), d: {
       data: state.payResult, locked: state.payLocked, lockInfo: state.payLockInfo,
@@ -2188,7 +2195,7 @@
   function lockPayrollMonthUI(){
     var month = $('payMonth') ? $('payMonth').value : ''; if(!month) return;
     var note = prompt('Ghi chú khi chốt lương (không bắt buộc):') || '';
-    var missN = ckMissingByChan_(month).reduce(function(s,x){ return s+x.n; }, 0);
+    var missN = (ckWithCfg_(month, ckMissingByChan_, true)||[]).reduce(function(s,x){ return s+x.n; }, 0);
     confirmDialog((missN ? '⚠ Còn '+missN+' dòng nhân viên thiếu mốc thưởng hoặc đơn giá, lương thưởng của họ đang bị tính thiếu.\n\n' : '')+'Chốt lương tháng '+month+'?\n\nSau khi chốt, kết quả được LƯU CỐ ĐỊNH (snapshot) — Lead/nhân viên không sửa điểm, thưởng hỗ trợ được nữa. Bạn (Owner) vẫn sửa được, hệ thống sẽ tự cập nhật lại.', function(){
       overlay(true);
       google.script.run.withSuccessHandler(function(res){
@@ -2344,11 +2351,14 @@
         var hasMoc = (l.mocGmvh != null); // dữ liệu cũ (tháng đã chốt trước bản cập nhật) sẽ không có — ẩn phần công thức nếu thiếu
         var kBreakdown = hasMoc
           ? '<div style="margin-top:6px; font-size:11.5px; color:var(--text-faint); line-height:1.7;">'
-            + '<div>K1 (GMV/h): mốc <b>'+fmtVND(l.mocGmvh)+'</b> → thực tế <b>'+fmtVND(l.gmvh)+'</b> → hệ số <b>'+l.k1+'</b> <span class="kdim">(hệ số x'+l.hesoGmvh+' · trần '+l.tranGmvh+')</span></div>'
-            + '<div>K2 (NMV): mốc <b>'+fmtVND(l.mocNmv)+'</b> → thực tế <b>'+fmtVND(l.nmv)+'</b> → hệ số <b>'+l.k2+'</b> <span class="kdim">(hệ số x'+l.hesoNmv+' · trần '+l.tranNmv+')</span></div>'
+            + (l.rank?'<div>Mốc theo <b>rank '+esc(l.rank)+'</b></div>':'')
+            + (l.gop?'<div>Tính <b>gộp '+l.gop.channels.length+' kênh</b> ('+l.gop.channels.map(esc).join(', ')+'): GMV <b>'+fmtVND(l.gop.gmv)+'</b> · <b>'+l.gop.hours+'h</b>. Hệ số chung cho mọi kênh, thưởng chia theo NMV từng kênh.</div>':'')
+            + '<div>K1 (GMV/h): mốc <b>'+fmtVND(l.mocGmvh)+'</b> → thực tế <b>'+fmtVND(l.gop?l.gop.gmvh:l.gmvh)+'</b> → hệ số <b>'+l.k1+'</b> <span class="kdim">(hệ số x'+l.hesoGmvh+' · trần '+l.tranGmvh+')</span></div>'
+            + '<div>K2 ('+(l.theoGmv?'GMV tháng':'NMV')+'): mốc <b>'+fmtVND(l.mocNmv)+'</b> → thực tế <b>'+fmtVND(l.theoGmv?(l.gop||l).gmv:(l.gop||l).nmv)+'</b> → hệ số <b>'+l.k2+'</b> <span class="kdim">(hệ số x'+l.hesoNmv+' · trần '+l.tranNmv+')</span></div>'
             + '<div>K3 (Điểm phòng live): mốc <b>'+l.mocDiem+'</b> → thực tế <b>'+l.diem+'</b> → hệ số <b>'+l.k3+'</b> <span class="kdim">(hệ số x'+l.hesoDiem+' · trần '+l.tranDiem+')</span></div>'
+            + (l.hesoGio>0?'<div>K4 (Giờ live): mục tiêu <b>'+(l.gioMucTieu||0)+'h</b> → thực tế <b>'+(l.gop||l).hours+'h</b> → hệ số <b>'+l.k4+'</b> <span class="kdim">(hệ số x'+l.hesoGio+' · trần '+l.tranGio+')</span></div>':'')
             + '<div style="margin-top:4px; padding-top:4px; border-top:1px dashed var(--line); color:var(--text);">'
-              + (l.khongDatMinGmv?'<span class="pay-nomin">⛔ GMV '+fmtVND(l.gmv)+'đ chưa đạt mức tối thiểu '+fmtVND(l.minGmv)+'đ → không nhận thưởng</span><br>':'')+'Công thức: % '+(l.role==='Host'?'Host':'Trợ live')+' (<b>'+(l.pctApplied*100).toFixed(2)+'%</b>) × Tổng hệ số (<b>'+l.tongHeSo+'</b>) × NMV (<b>'+fmtVND(l.nmv)+'</b>) = <b style="color:var(--accent)">'+fmtVND(l.thuong)+'đ</b>'
+              + (l.khongDatMinGmv?'<span class="pay-nomin">⛔ GMV '+fmtVND((l.gop||l).gmv)+'đ chưa đạt mức tối thiểu '+fmtVND(l.minGmv)+'đ → không nhận thưởng</span><br>':'')+'Công thức: % '+(l.role==='Host'?'Host':'Trợ live')+' (<b>'+(l.pctApplied*100).toFixed(2)+'%</b>) × Tổng hệ số (<b>'+l.tongHeSo+'</b>) × NMV (<b>'+fmtVND(l.nmv)+'</b>) = <b style="color:var(--accent)">'+fmtVND(l.thuong)+'đ</b>'
             + '</div>'
           + '</div>'
           : '';
@@ -2359,7 +2369,7 @@
             + '<span>GMV <b>'+fmtVND(l.gmv)+'</b></span>'
             + '<span>GMV/h <b>'+fmtVND(l.gmvh)+'</b></span>'
             + '<span>NMV <b>'+fmtVND(l.nmv)+'</b></span>'
-            + '<span>Hệ số <b>'+l.tongHeSo+'</b> <span class="kdim">(K1 '+l.k1+'·K2 '+l.k2+'·K3 '+l.k3+')</span></span>'
+            + '<span>Hệ số <b>'+l.tongHeSo+'</b> <span class="kdim">(K1 '+l.k1+'·K2 '+l.k2+'·K3 '+l.k3+(l.k4?'·K4 '+l.k4:'')+')</span></span>'
             + '<span>Lương giờ <b>'+fmtVND(l.hoursPay)+'</b></span>'
           + '</div>'
           + ((l.holidayDays && l.holidayDays.length)
@@ -2367,6 +2377,7 @@
                 + l.holidayDays.map(function(d){ return d.date.slice(8,10)+'/'+d.date.slice(5,7)+' <b>×'+d.mult+'</b> ('+d.hours+'h)'; }).join(' · ')
                 + ' → lương giờ cộng thêm <b>'+fmtVND(l.holidayExtra)+'đ</b> (đã nằm trong "Lương giờ")</div>'
               : '')
+          + (l.specialHours ? '<div class="pay-special">⏰ Giờ đặc biệt: '+(l.special||[]).map(function(x){ return esc(x.name)+' <b>+'+x.hours+'h</b>'; }).join(' · ')+' → lương giờ cộng thêm <b>'+fmtVND(l.specialPay)+'đ</b> (đã nằm trong "Lương giờ")</div>' : '')
           + kBreakdown
           + '</div>';
       }).join('');
@@ -2511,22 +2522,28 @@
     fetchPrevMonthSummary(month, function(){ prevDone = true; finishIfReady(); });
   }
 
-  /* ===================== CẤU HÌNH LƯƠNG THEO KÊNH =====================
-   * 1 màn hình duy nhất: chọn kênh -> thấy ngay ai đang live mà thiếu mốc/đơn giá -> điền -> lưu 1 lần.
-   * Mỗi dòng = Nhân viên × Kênh × Vai trò. Thay đổi được giữ nháp (CK.draft) tới khi bấm Lưu, kể cả khi đổi kênh.
-   * Khoá nháp: 'moc|tên|kênh|vai trò|g/n/m' và 'gio|tên|kênh hoặc rỗng (chung)|vai trò'. */
-  var CK = { chan:'', month:'', q:'', draft:{}, sel:{}, sep:{}, extra:[], idle:false, saving:false };
+  /* ===================== CẤU HÌNH THƯỞNG (kênh / gộp & giờ đặc biệt / rank) =====================
+   * Mọi thay đổi được giữ nháp tới khi bấm Lưu, kể cả khi đổi kênh hay đổi mục.
+   *   CK.draft: 'moc|tên|kênh|vai trò|f' (f: g=GMV/h, n=mốc tháng, h=giờ, m=GMV tối thiểu, rank) và 'gio|tên|kênh hoặc rỗng|vai trò'
+   *   CK.nv:    tên -> { name, gop, slots } (tính gộp kênh + khung giờ đặc biệt)
+   * Kênh '*' = mốc của người tính thưởng gộp mọi kênh. Mốc, rank, gộp, giờ đặc biệt áp dụng TỪ THÁNG đang chọn trở đi. */
+  var CK = { pane:'kenh', chan:'', month:'', q:'', draft:{}, nv:{}, sel:{}, sep:{}, extra:[], idle:false, saving:false, nvQ:'', nvChan:'', nvF:'', nvSel:{}, rankEdit:null, assign:null };
   function ckL_(s){ return String(s==null?'':s).trim().toLowerCase(); }
   function ckRole_(pos){ return pos === 'Host Live' ? 'Host' : 'Tro'; }
   function ckRoleName_(role){ return role === 'Host' ? 'Host' : 'Trợ live'; }
-  function ckMonth_(){ return CK.month || ($('payMonth') && $('payMonth').value) || curMonthStr(); }
+  function ckMonth_(){ return CK.month || curMonthStr(); }
+  function ckMonthVN_(m){ return String(m||'').split('-').reverse().join('/'); }
+  function ckOwner_(){ return AUTH.role === 'owner'; }
+  function ckCfg_(){ return state.payCfg || {}; }
+  function ckNum_(v){ return (Math.round(v*100)/100).toLocaleString('vi-VN'); }
   function ckMoc_(name, chan, role){
     var ln = ckL_(name), lc = ckL_(chan);
-    return ((state.payCfg||{}).moc||[]).filter(function(m){ return ckL_(m.name)===ln && ckL_(m.channel)===lc && m.role===role; })[0] || null;
+    return (ckCfg_().moc||[]).filter(function(m){ return ckL_(m.name)===ln && ckL_(m.channel)===lc && m.role===role; })[0] || null;
   }
+  function ckRank_(id){ return id ? (ckCfg_().ranks||[]).filter(function(r){ return r.id===id; })[0] || null : null; }
   function ckRateRow_(name, chan){
     var ln = ckL_(name), lc = ckL_(chan);
-    return ((state.payCfg||{}).hourly||[]).filter(function(h){ return ckL_(h.name)===ln && ckL_(h.channel)===lc; })[0] || null;
+    return (ckCfg_().hourly||[]).filter(function(h){ return ckL_(h.name)===ln && ckL_(h.channel)===lc; })[0] || null;
   }
   /** Đơn giá đang áp dụng: giá riêng của kênh nếu có, không thì giá chung. */
   function ckRate_(name, chan){
@@ -2534,28 +2551,42 @@
     var src = own || def || { host:0, tro:0 };
     return { scope:(own || sep) ? chan : '', saved:!!own, host:Number(src.host)||0, tro:Number(src.tro)||0 };
   }
-  /** Gom ca đã đóng trong tháng theo Kênh × Nhân viên × Vai trò (đúng cách máy chủ gom khi tính lương). */
+  function ckNvSaved_(name){ var ln = ckL_(name), x = (ckCfg_().nv||[]).filter(function(n){ return ckL_(n.name)===ln; })[0]; return { gop:!!(x&&x.gop), slots:(x&&x.slots)||[] }; }
+  function ckNv_(name){ return CK.nv[ckL_(name)] || ckNvSaved_(name); }
+  function ckNvSet_(name, patch){
+    var k = ckL_(name), o = ckNv_(name), s = ckNvSaved_(name);
+    var n = { name:name, gop:patch.gop!=null?patch.gop:o.gop, slots:(patch.slots||o.slots).slice().sort() };
+    if(n.gop===s.gop && n.slots.join('|')===s.slots.slice().sort().join('|')) delete CK.nv[k]; else CK.nv[k] = n;
+  }
+  /** Gom ca đã đóng trong tháng theo Kênh × Nhân viên × Vai trò (đúng cách máy chủ gom khi tính lương); kênh '*' là tổng mọi kênh. */
   function ckStats_(month){
     var out = {};
     (state.records||[]).forEach(function(r){
       if(r.open || !r.name || String(r.date).slice(0,7) !== month) return;
-      var role = ckRole_(r.position), k = ckL_(r.name)+'|'+ckL_(r.channel)+'|'+role;
-      var o = out[k] || (out[k] = { name:r.name, chan:r.channel, role:role, hours:0, gmv:0, shifts:0 });
-      o.hours += Number(r.hours)||0; o.gmv += Number(r.gmv)||0; o.shifts++;
+      var role = ckRole_(r.position);
+      [r.channel, '*'].forEach(function(ch){
+        var k = ckL_(r.name)+'|'+ckL_(ch)+'|'+role;
+        var o = out[k] || (out[k] = { name:r.name, chan:ch, role:role, hours:0, gmv:0, shifts:0 });
+        o.hours += Number(r.hours)||0; o.gmv += Number(r.gmv)||0; o.shifts++;
+      });
     });
     return out;
   }
   function ckChans_(){
-    var sc = (state.payCfg||{}).scopeChannels;
+    var sc = ckCfg_().scopeChannels;
     return (state.channels||[]).filter(function(c){ return !sc || sc.indexOf(c.toLowerCase())>=0; });
   }
-  function ckHasMoc_(chan){ return ((state.payCfg||{}).moc||[]).some(function(m){ return ckL_(m.channel)===ckL_(chan) && (m.mocGmvh>0 || m.mocNmv>0); }); }
+  function ckHasGoal_(m){ return !!m && (!!ckRank_(m.rankId) || m.mocGmvh>0 || m.mocNmv>0); }
+  function ckHasMoc_(chan){ return chan==='*' || (ckCfg_().moc||[]).some(function(m){ return ckL_(m.channel)===ckL_(chan) && ckHasGoal_(m); }); }
   /** Dòng này đang thiếu gì (theo dữ liệu ĐÃ LƯU, để dòng không nhảy chỗ khi đang gõ). */
   function ckMissing_(r){
     if(!(r.hours > 0)) return [];
-    var miss = [], m = ckMoc_(r.name, r.chan, r.role), rate = ckRate_(r.name, r.chan);
-    if(!(rate[r.role==='Host'?'host':'tro'] > 0)) miss.push('đơn giá');
-    if(ckHasMoc_(r.chan) && !(m && m.mocGmvh>0 && m.mocNmv>0)) miss.push(m && (m.mocGmvh>0 || m.mocNmv>0) ? (m.mocGmvh>0?'mốc NMV':'mốc GMV/h') : 'mốc thưởng');
+    var miss = [], m = ckMoc_(r.name, r.chan, r.role), rk = m && ckRank_(m.rankId);
+    if(r.chan!=='*' && !(ckRate_(r.name, r.chan)[r.role==='Host'?'host':'tro'] > 0)) miss.push('đơn giá');
+    if(r.chan!=='*' && ckNvSaved_(r.name).gop) return miss; // người tính gộp không dùng mốc từng kênh
+    if(!ckHasMoc_(r.chan)) return miss;
+    if(!rk && !(m && m.mocGmvh>0 && m.mocNmv>0)) miss.push(m && (m.mocGmvh>0 || m.mocNmv>0) ? (m.mocGmvh>0?'mốc NMV':'mốc GMV/h') : 'mốc thưởng');
+    else if(Number((ckCfg_().chung||{}).heso_gio)>0 && !((rk?rk.gio:m.gio)>0)) miss.push('giờ mục tiêu');
     return miss;
   }
   function ckRows_(chan, month){
@@ -2563,21 +2594,21 @@
     function push(r){ var k = ckL_(r.name)+'|'+r.role; if(seen[k]) return; seen[k] = 1; r.chan = chan; r.miss = ckMissing_(r); rows.push(r); }
     CK.extra.forEach(function(x){ if(x.chan===chan){ var s = stats[ckL_(x.name)+'|'+lc+'|'+x.role]; push({ name:x.name, role:x.role, hours:s?s.hours:0, gmv:s?s.gmv:0, shifts:s?s.shifts:0, added:true }); } });
     Object.keys(stats).forEach(function(k){ var s = stats[k]; if(ckL_(s.chan)===lc) push({ name:s.name, role:s.role, hours:s.hours, gmv:s.gmv, shifts:s.shifts }); });
-    ((state.payCfg||{}).moc||[]).forEach(function(m){ if(ckL_(m.channel)===lc) push({ name:m.name, role:m.role, hours:0, gmv:0, shifts:0 }); });
+    (ckCfg_().moc||[]).forEach(function(m){ if(ckL_(m.channel)===lc && ckHasGoal_(m)) push({ name:m.name, role:m.role, hours:0, gmv:0, shifts:0 }); });
     return rows.sort(function(a,b){ return (b.added?1:0)-(a.added?1:0) || b.hours-a.hours || a.name.localeCompare(b.name,'vi'); });
   }
-  /** Cặp mốc được nhiều người cùng kênh + vai trò dùng nhất. */
+  /** Cặp mốc nhập tay được nhiều người cùng kênh + vai trò dùng nhất. */
   function ckSuggest_(chan, role){
     var cnt = {}, total = 0, best = null;
-    ((state.payCfg||{}).moc||[]).forEach(function(m){
-      if(ckL_(m.channel)!==ckL_(chan) || m.role!==role || !(m.mocGmvh>0 && m.mocNmv>0)) return;
+    (ckCfg_().moc||[]).forEach(function(m){
+      if(ckL_(m.channel)!==ckL_(chan) || m.role!==role || m.rankId || !(m.mocGmvh>0 && m.mocNmv>0)) return;
       total++; var k = m.mocGmvh+'|'+m.mocNmv; var o = cnt[k] || (cnt[k] = { g:m.mocGmvh, n:m.mocNmv, c:0 }); o.c++;
       if(!best || o.c > best.c || (o.c === best.c && o.n > best.n)) best = o;
     });
     return best ? { g:best.g, n:best.n, c:best.c, total:total } : null;
   }
   function ckReturn_(){
-    var ch = (state.payCfg||{}).chung||{}, r = ch.hoan_huy!=null ? Number(ch.hoan_huy) : 30;
+    var ch = ckCfg_().chung||{}, r = ch.hoan_huy!=null ? Number(ch.hoan_huy) : 30;
     if($('payMonth') && $('payMonth').value === ckMonth_() && state.payResult && $('payReturn') && $('payReturn').value !== '') r = Number($('payReturn').value)||0;
     return r/100;
   }
@@ -2585,59 +2616,130 @@
   function ckKey_(r, f){ var ln = ckL_(r.name); return f==='rate' ? ['gio',ln,ckRate_(r.name,r.chan).scope,r.role].join('|') : ['moc',ln,r.chan,r.role,f].join('|'); }
   function ckSaved_(r, f){
     if(f==='rate') return ckRate_(r.name, r.chan)[r.role==='Host'?'host':'tro'];
-    var m = ckMoc_(r.name, r.chan, r.role); return m ? (Number(f==='g'?m.mocGmvh:f==='n'?m.mocNmv:m.minGmv)||0) : 0;
+    var m = ckMoc_(r.name, r.chan, r.role);
+    if(f==='rank') return m && ckRank_(m.rankId) ? m.rankId : '';
+    return m ? (Number(f==='g'?m.mocGmvh:f==='n'?m.mocNmv:f==='h'?m.gio:m.minGmv)||0) : 0;
   }
   function ckVal_(r, f){ var d = CK.draft[ckKey_(r,f)]; return d ? d.v : ckSaved_(r,f); }
   function ckSet_(r, f, v){
-    var k = ckKey_(r,f); v = Number(v)||0;
+    var k = ckKey_(r,f); v = f==='rank' ? String(v||'') : Number(v)||0;
     if(v === ckSaved_(r,f)) delete CK.draft[k]; else CK.draft[k] = { v:v, name:r.name, chan:r.chan, role:r.role, f:f, scope:f==='rate'?ckRate_(r.name,r.chan).scope:null };
   }
-  function ckDirtyRows_(){ var s = {}; Object.keys(CK.draft).forEach(function(k){ var d = CK.draft[k]; s[ckL_(d.name)+'|'+(d.f==='rate'?'gio'+d.scope:d.chan+d.role)] = 1; }); return Object.keys(s).length; }
+  /** Mốc đang áp dụng trên màn hình: theo rank (so GMV tháng) hoặc số nhập tay (so NMV tháng). */
+  function ckGoal_(r){
+    var rk = ckRank_(ckVal_(r,'rank'));
+    return rk ? { rank:rk, g:rk.mocGmvh, n:rk.mocGmv, h:rk.gio, m:rk.minGmv } : { rank:null, g:ckVal_(r,'g'), n:ckVal_(r,'n'), h:ckVal_(r,'h'), m:ckVal_(r,'m') };
+  }
+  function ckDirtyRows_(){ var s = {}; Object.keys(CK.draft).forEach(function(k){ var d = CK.draft[k]; s[ckL_(d.name)+'|'+(d.f==='rate'?'gio'+d.scope:d.chan+d.role)] = 1; }); return Object.keys(s).length + Object.keys(CK.nv).length; }
+  function ckSelKey_(r){ return ckL_(r.name)+'|'+r.chan+'|'+r.role; }
 
   function ckReachHTML_(r, f){
     if(!(r.hours > 0)) return '&nbsp;';
-    var vat = Number(((state.payCfg||{}).chung||{}).vat)||1.08;
-    var act = f==='g' ? r.gmv/r.hours : r.gmv/vat*(1-ckReturn_()), moc = ckVal_(r,f);
-    return 'thực tế '+fmtShort(act)+(moc>0 ? ' · <b>'+Math.round(act/moc*100)+'%</b>' : '');
+    var goal = ckGoal_(r), vat = Number((ckCfg_().chung||{}).vat)||1.08;
+    var act = f==='g' ? r.gmv/r.hours : f==='h' ? r.hours : goal.rank ? r.gmv : r.gmv/vat*(1-ckReturn_()), moc = goal[f];
+    return (f==='n' ? (goal.rank?'GMV ':'NMV ') : 'thực tế ')+(f==='h' ? ckNum_(act)+'h' : fmtShort(act))+(moc>0 ? ' · <b>'+Math.round(act/moc*100)+'%</b>' : '');
   }
   function ckMissHTML_(r){
     if(!r.miss.length) return '';
-    var full = ckVal_(r,'rate')>0 && (!ckHasMoc_(r.chan) || (ckVal_(r,'g')>0 && ckVal_(r,'n')>0));
+    var g = ckGoal_(r), full = (r.chan==='*' || ckVal_(r,'rate')>0) && (!ckHasMoc_(r.chan) || (r.chan!=='*' && ckNvSaved_(r.name).gop) || (g.g>0 && g.n>0 && (r.miss.indexOf('giờ mục tiêu')<0 || g.h>0)));
     return full ? '<div class="ck-miss ck-filled">Đã điền, chưa lưu</div>' : '<div class="ck-miss">Thiếu '+r.miss.join(', ')+'</div>';
   }
+  function ckCode_(name){ var c = ''; (state.staffFull||[]).some(function(s){ if(ckL_(s.name)===ckL_(name)){ c = s.code||''; return true; } return false; }); return c; }
   function ckRowHTML_(r, i, showChan){
-    var rate = ckRate_(r.name, r.chan), sg = ckSuggest_(r.chan, r.role), code = '';
-    (state.staffFull||[]).some(function(s){ if(ckL_(s.name)===ckL_(r.name)){ code = s.code||''; return true; } return false; });
+    var all = r.chan==='*', rate = all ? null : ckRate_(r.name, r.chan), goal = ckGoal_(r), code = all ? '' : ckCode_(r.name), gop = !all && ckNv_(r.name).gop;
+    var sg = goal.rank ? null : ckSuggest_(r.chan, r.role);
     function inp(f, ph, lbl){
-      var v = ckVal_(r,f), d = !!CK.draft[ckKey_(r,f)], need = !v && ((f==='rate' && r.hours>0) || ((f==='g'||f==='n') && r.miss.length && ckHasMoc_(r.chan)));
-      return '<input type="text" inputmode="numeric" class="numfmt ck-in'+(d?' ck-dirty':'')+(need?' ck-need':'')+'" data-f="'+f+'" aria-label="'+lbl+' của '+esc(r.name)+'" value="'+(v?fmtThousand(v):'')+'" placeholder="'+ph+'">';
+      var by = goal.rank && f!=='rate', v = by ? goal[f] : ckVal_(r,f), d = !by && !!CK.draft[ckKey_(r,f)], need = !v && !by && ((f==='rate' && r.hours>0) || ((f==='g'||f==='n') && r.miss.length && ckHasMoc_(r.chan)));
+      return '<input type="text" inputmode="numeric" class="numfmt ck-in'+(d?' ck-dirty':'')+(need?' ck-need':'')+(by?' ck-byrank':'')+'" data-f="'+f+'"'+(by?' disabled title="Theo rank '+esc(goal.rank.name)+'"':'')+' aria-label="'+lbl+' của '+esc(r.name)+'" value="'+(v?fmtThousand(Math.round(v)):'')+'" placeholder="'+ph+'">';
     }
-    return '<div class="ck-row" data-i="'+i+'">'
-      + '<label class="ck-chk"><input type="checkbox" class="ck-sel"'+(CK.sel[ckL_(r.name)+'|'+r.chan+'|'+r.role]?' checked':'')+' aria-label="Chọn '+esc(r.name)+'"></label>'
-      + '<div class="ck-who"><div><b>'+esc(r.name)+'</b> <span class="pill '+(r.role==='Host'?'host':'la')+'">'+ckRoleName_(r.role)+'</span></div>'
-        + '<div class="ck-sub">'+(showChan?'<b>'+esc(r.chan)+'</b> · ':'')+(r.hours>0 ? r.shifts+' ca · '+(Math.round(r.hours*10)/10).toLocaleString('vi-VN')+' giờ' : (r.shifts?r.shifts+' ca · 0 giờ':'chưa live tháng này'))+(code?' · '+esc(code):'')+'</div>'
-        + '<div class="ck-missbox">'+ckMissHTML_(r)+'</div></div>'
-      + '<div class="ck-cell" data-l="Đơn giá giờ">'+inp('rate','Chưa có','Đơn giá giờ')
-        + '<button type="button" class="ck-scope" title="'+(rate.scope?'Giá này chỉ dùng cho kênh '+esc(r.chan)+'. Bấm để quay về giá chung.':'Giá này dùng cho mọi kênh của nhân viên. Bấm nếu muốn đặt giá riêng cho kênh này.')+'">'+(rate.scope?'Riêng kênh này':'Chung mọi kênh')+'</button></div>'
+    var who = '<div class="ck-who"><div>'+(all?'<b>Mốc '+ckRoleName_(r.role)+' (gộp)</b>':'<b>'+esc(r.name)+'</b>')+' <span class="pill '+(r.role==='Host'?'host':'la')+'">'+ckRoleName_(r.role)+'</span></div>'
+      + '<div class="ck-sub">'+(showChan?'<b>'+esc(r.chan)+'</b> · ':'')+(r.hours>0 ? r.shifts+' ca · '+ckNum_(r.hours)+' giờ' : (r.shifts?r.shifts+' ca · 0 giờ':'chưa live tháng này'))+(code?' · '+esc(code):'')+'</div>'
+      + '<div class="ck-missbox">'+ckMissHTML_(r)+'</div></div>';
+    var rateCell = all ? '<div class="ck-cell ck-norate"></div>' : '<div class="ck-cell" data-l="Đơn giá giờ">'+inp('rate','Chưa có','Đơn giá giờ')
+        + '<button type="button" class="ck-scope" title="'+(rate.scope?'Giá này chỉ dùng cho kênh '+esc(r.chan)+'. Bấm để quay về giá chung.':'Giá này dùng cho mọi kênh của nhân viên. Bấm nếu muốn đặt giá riêng cho kênh này.')+'">'+(rate.scope?'Riêng kênh này':'Chung mọi kênh')+'</button></div>';
+    var head = '<div class="ck-row'+(all?' ck-allrow':'')+'" data-i="'+i+'">'
+      + (all ? '<span></span>' : '<label class="ck-chk"><input type="checkbox" class="ck-sel"'+(CK.sel[ckSelKey_(r)]?' checked':'')+' aria-label="Chọn '+esc(r.name)+'"></label>') + who + rateCell;
+    if(gop) return head + '<div class="ck-gopnote">Thưởng tính <b>gộp mọi kênh</b>, không dùng mốc riêng của kênh này. <button type="button" class="ck-scope ck-togop">Xem mốc gộp</button></div></div>';
+    var rid = ckVal_(r,'rank'), rd = !!CK.draft[ckKey_(r,'rank')];
+    return head
+      + '<div class="ck-cell" data-l="Rank"><select class="ck-rank'+(rd?' ck-dirty':'')+'" aria-label="Rank của '+esc(r.name)+'"><option value="">Nhập tay</option>'
+        + (ckCfg_().ranks||[]).filter(function(x){ return !x.role || x.role===r.role; }).map(function(x){ return '<option value="'+esc(x.id)+'"'+(x.id===rid?' selected':'')+'>'+esc(x.name)+'</option>'; }).join('')+'</select></div>'
       + '<div class="ck-cell" data-l="Mốc GMV/h">'+inp('g',sg?'VD '+fmtThousand(sg.g):'Chưa đặt','Mốc GMV/h')+'<span class="ck-sub ck-reach" data-r="g">'+ckReachHTML_(r,'g')+'</span></div>'
-      + '<div class="ck-cell" data-l="Mốc NMV tháng">'+inp('n',sg?'VD '+fmtThousand(sg.n):'Chưa đặt','Mốc NMV tháng')+'<span class="ck-sub ck-reach" data-r="n">'+ckReachHTML_(r,'n')+'</span></div>'
-      + '<div class="ck-cell" data-l="GMV tối thiểu">'+inp('m','Không áp dụng','GMV tối thiểu để có thưởng')+'<span class="ck-sub">'+(r.hours>0?'GMV tháng '+fmtShort(r.gmv):'&nbsp;')+'</span></div>'
+      + '<div class="ck-cell" data-l="Mốc tháng">'+inp('n',sg?'VD '+fmtThousand(sg.n):'Chưa đặt','Mốc tháng')+'<span class="ck-sub ck-reach" data-r="n">'+ckReachHTML_(r,'n')+'</span></div>'
+      + '<div class="ck-cell" data-l="Giờ mục tiêu">'+inp('h','Không','Giờ mục tiêu')+'<span class="ck-sub ck-reach" data-r="h">'+ckReachHTML_(r,'h')+'</span></div>'
+      + '<div class="ck-cell" data-l="GMV tối thiểu">'+inp('m','Không','GMV tối thiểu để có thưởng')+'<span class="ck-sub">'+(r.hours>0?'GMV '+fmtShort(r.gmv):'&nbsp;')+'</span></div>'
     + '</div>';
   }
   function ckNote_(){
-    var c = (state.payCfg||{}).chung||{}, n = function(v){ return String(Number(v)||0).replace('.',','); };
+    var c = ckCfg_().chung||{}, n = function(v){ return String(Number(v)||0).replace('.',','); };
     return '<details class="ck-help"><summary>Thưởng được tính thế nào?</summary><div>'
       + '<p><b>Thưởng = % vai trò × NMV × tổng hệ số.</b> % vai trò: Host '+n(c.pct_host)+'%, Trợ live '+n(c.pct_tro)+'%.</p>'
-      + '<p>Tổng hệ số cộng 3 phần: <b>GMV/h</b> so với mốc (đạt 100% được '+n(c.heso_gmvh)+', tối đa '+n(c.tran_gmvh)+') + <b>NMV</b> so với mốc (đạt 100% được '+n(c.heso_nmv)+', tối đa '+n(c.tran_nmv)+') + <b>Điểm phòng live</b> (tối đa '+n(c.tran_diem)+').</p>'
-      + '<p><b>Chưa nhập mốc</b> thì hai phần đầu bằng 0, nhân viên chỉ còn phần Điểm.</p>'
-      + '<p><b>GMV tối thiểu</b>: tổng GMV tháng ở kênh và vai trò đó thấp hơn số này thì không có thưởng. Để trống là không áp dụng.</p></div></details>';
+      + '<p>Tổng hệ số cộng các phần: <b>GMV/h</b> so với mốc (đạt 100% được '+n(c.heso_gmvh)+', tối đa '+n(c.tran_gmvh)+') + <b>Mốc tháng</b> (đạt 100% được '+n(c.heso_nmv)+', tối đa '+n(c.tran_nmv)+') + <b>Điểm phòng live</b> (tối đa '+n(c.tran_diem)+') + <b>Giờ live</b> so với giờ mục tiêu ('+(Number(c.heso_gio)>0?'đạt 100% được '+n(c.heso_gio)+', tối đa '+n(c.tran_gio):'chưa tính, vì hệ số đang là 0')+').</p>'
+      + '<p><b>Rank:</b> chọn rank thì mốc lấy theo bộ rank và Mốc tháng so với <b>GMV</b>. Để "Nhập tay" thì Mốc tháng so với <b>NMV</b> (đã trừ VAT và hoàn huỷ).</p>'
+      + '<p><b>GMV tối thiểu:</b> tổng GMV tháng thấp hơn số này thì không có thưởng.</p></div></details>';
   }
 
+  /* ---- khung chung ---- */
+  /** Vẽ lại mục đang mở. force=false: không vẽ lại khi người dùng đang gõ dở. */
   function renderCfgKenh(force){
-    var el = $('cfgKenh'); if(!el || !state.payCfg) return;
+    var box = $('payView-config'); if(!box || !state.payCfg) return;
     var ae = document.activeElement;
-    if(!force && ae && el.contains(ae) && ae.tagName==='INPUT') return; // đang gõ: không vẽ lại
-    var month = ckMonth_(), all = ckChans_(), info = {};
+    if(!force && ae && box.contains(ae) && /INPUT|SELECT/.test(ae.tagName)) return;
+    ckApplyBar_();
+    if(CK.pane==='kenh') renderCkKenh_(); else if(CK.pane==='nv') renderCkNv_(); else if(CK.pane==='rank') renderCkRank_();
+    ckSaveBar_();
+    if(ckCfg_().locked) Array.prototype.forEach.call(box.querySelectorAll('#ckPane-kenh .ck-row input, #ckPane-kenh .ck-row select, #ckPane-kenh .ck-row button, #ckPane-kenh .ck-add *, #ckPane-kenh .ck-warn button, #ckPane-nv .ck-row input, #ckPane-nv .ck-row select, #ckPane-nv .ck-row button, #ckPane-nv .ck-slots *, #ckPane-rank button'), function(x){ x.disabled = true; });
+  }
+  function ckApplyBar_(){
+    var el = $('ckApply'); if(!el) return;
+    var on = ['kenh','nv','rank'].indexOf(CK.pane)>=0; el.style.display = on ? '' : 'none'; if(!on) return;
+    var m = ckMonth_(), lock = ckCfg_().locked;
+    el.className = 'ck-apply'+(lock?' ck-locked':'');
+    el.innerHTML = '<label for="ckMonth">Áp dụng từ tháng</label><input type="month" id="ckMonth" value="'+esc(m)+'">'
+      + '<span>'+(lock ? '🔒 Tháng '+ckMonthVN_(m)+' đã chốt lương nên chỉ xem được. Chọn tháng chưa chốt để sửa.'
+        : 'Mốc, rank, gộp kênh và giờ đặc biệt lưu ở đây có hiệu lực <b>từ '+ckMonthVN_(m)+' trở đi</b>, các tháng trước giữ nguyên. Riêng đơn giá giờ dùng chung cho mọi tháng chưa chốt.')+'</span>';
+    $('ckMonth').onchange = function(){
+      if(!this.value || this.value===ckMonth_()) return;
+      if(ckDirtyRows_()){ toast('Lưu hoặc bỏ thay đổi trước khi đổi tháng.', true); this.value = ckMonth_(); return; }
+      CK.month = this.value; CK.extra = []; CK.assign = null; CK.rankEdit = null; overlay(true); loadPayrollConfig(function(){ overlay(false); renderCfgKenh(true); });
+    };
+  }
+  /** Các mục trong Cấu hình. Công thức chung và Ngày lễ chỉ Owner. */
+  function setCkPane(p){
+    CK.pane = p;
+    ['kenh','nv','rank','chung','le'].forEach(function(x){ if($('ckPane-'+x)) $('ckPane-'+x).style.display = x===p ? '' : 'none'; });
+    Array.prototype.forEach.call(document.querySelectorAll('.ck-tab'), function(b){
+      var x = b.getAttribute('data-pane'); b.classList.toggle('active', x===p); b.style.display = ((x==='chung'||x==='le') && !ckOwner_()) ? 'none' : '';
+    });
+    renderCfgKenh(true);
+  }
+  /** Gắn sự kiện cho các dòng mốc nằm trong root; rows là danh sách ứng với data-i. */
+  function ckBindRows_(root, rows){
+    var each = function(sel, fn){ Array.prototype.forEach.call(root.querySelectorAll(sel), fn); };
+    var rowOf = function(x){ return rows[Number(x.closest('.ck-row').getAttribute('data-i'))]; };
+    each('.ck-in', function(i){
+      i.addEventListener('input', function(){
+        var r = rowOf(i), f = i.getAttribute('data-f'); ckSet_(r, f, unfmtNum(i.value));
+        var k = ckKey_(r,f), row = i.closest('.ck-row'); i.classList.toggle('ck-dirty', !!CK.draft[k]);
+        var s = row.querySelector('.ck-reach[data-r="'+f+'"]'); if(s) s.innerHTML = ckReachHTML_(r,f);
+        if(f==='rate') each('.ck-in[data-f="rate"]', function(o){ if(o!==i && ckKey_(rowOf(o),'rate')===k){ o.value = i.value; o.classList.toggle('ck-dirty', !!CK.draft[k]); } });
+        row.querySelector('.ck-missbox').innerHTML = ckMissHTML_(r);
+        ckSaveBar_();
+      });
+      i.addEventListener('keydown', function(e){ // Enter: xuống ô cùng cột
+        if(e.key!=='Enter') return; e.preventDefault();
+        var a = Array.prototype.slice.call(root.querySelectorAll('.ck-in[data-f="'+i.getAttribute('data-f')+'"]:not([disabled])')), n = a[a.indexOf(i)+1]; if(n){ n.focus(); n.select(); }
+      });
+    });
+    each('.ck-rank', function(s){ s.onchange = function(){ ckSet_(rowOf(s), 'rank', s.value); renderCfgKenh(true); }; });
+    each('.ck-scope:not(.ck-togop)', function(b){ b.onclick = function(){ ckToggleScope_(rowOf(b)); }; });
+    each('.ck-togop', function(b){ b.onclick = function(){ CK.nvQ = rowOf(b).name; CK.nvChan = ''; CK.nvF = ''; setCkPane('nv'); }; });
+  }
+  var CK_HEAD = '<span>Đơn giá giờ (đ)</span><span>Rank</span><span>Mốc GMV/h</span><span>Mốc tháng</span><span>Giờ mục tiêu</span><span>GMV tối thiểu</span>';
+
+  /* ---- mục 1: theo kênh ---- */
+  function renderCkKenh_(){
+    var el = $('cfgKenh'), month = ckMonth_(), all = ckChans_(), info = {};
     all.forEach(function(c){
       var rows = ckRows_(c, month);
       info[c] = { rows:rows, active:rows.filter(function(r){ return r.shifts>0; }).length, miss:rows.filter(function(r){ return r.miss.length; }).length, moc:ckHasMoc_(c) };
@@ -2653,15 +2755,12 @@
     var need = [], ok = [], idle = [];
     rows.forEach(function(r,i){ var h = ckRowHTML_(r,i,!!q); if(r.miss.length || r.added) need.push(h); else if(r.shifts>0) ok.push(h); else idle.push(h); });
 
-    var fillable = q ? [] : rows.filter(function(r){ return r.hours>0 && !(ckVal_(r,'g')>0 && ckVal_(r,'n')>0) && ckSuggest_(r.chan,r.role); });
+    var canFill = function(r){ var g = ckGoal_(r); return r.hours>0 && !ckNv_(r.name).gop && !g.rank && !(g.g>0 && g.n>0) && !!ckSuggest_(r.chan,r.role); };
+    var fillable = q ? [] : rows.filter(canFill);
     var sug = q ? '' : ['Host','Tro'].map(function(role){ var s = ckSuggest_(CK.chan,role); return s ? ckRoleName_(role)+': <b>'+fmtShort(s.g)+'</b> / <b>'+fmtShort(s.n)+'</b> ('+s.c+'/'+s.total+' người)' : ''; }).filter(Boolean).join(' · ');
-    var head = '<div class="ck-row ck-head"><label class="ck-chk"><input type="checkbox" id="ckAll" aria-label="Chọn tất cả"></label><span>Nhân viên</span><span>Đơn giá giờ (đ)</span><span>Mốc GMV/h</span><span>Mốc NMV tháng</span><span>GMV tối thiểu</span></div>';
-    var st = document.querySelector('#cfgKenh .ck-scroll'), top = st ? st.scrollTop : 0;
+    var st = el.querySelector('.ck-scroll'), top = st ? st.scrollTop : 0;
 
-    el.innerHTML = '<div class="ck-top"><div><h2>Cấu hình theo kênh</h2>'
-        + '<p class="hint" style="margin:2px 0 0;">Mốc và đơn giá dùng chung cho <b>mọi tháng chưa chốt lương</b>. Tháng đã chốt không bị ảnh hưởng.</p></div>'
-        + '<div class="field ck-month"><label for="ckMonth">Xem người live trong tháng</label><input type="month" id="ckMonth" value="'+esc(month)+'"></div></div>'
-      + '<div class="ck-chans" role="group" aria-label="Chọn kênh">'+main.map(function(c){
+    el.innerHTML = '<div class="ck-chans" role="group" aria-label="Chọn kênh">'+main.map(function(c){
           var n = info[c].miss;
           return '<button type="button" class="ck-chan'+(c===CK.chan && !q?' on':'')+'" data-c="'+esc(c)+'">'+esc(c)+(n?' <span class="ck-badge" title="'+n+' dòng thiếu cấu hình">'+n+'</span>':'')+'</button>';
         }).join('')
@@ -2670,67 +2769,49 @@
       + '<div class="cfg-filterbar"><input type="text" id="ckSearch" class="list-search" placeholder="🔍 Tìm nhân viên ở mọi kênh…" autocomplete="off" value="'+esc(CK.q)+'"></div>'
       + ckNote_()
       + (!q && !info[CK.chan].moc && info[CK.chan].active ? '<div class="ck-info">Kênh này chưa đặt mốc thưởng cho ai. Nếu kênh không thưởng theo mốc thì để nguyên.</div>' : '')
-      + (fillable.length ? '<div class="ck-info ck-warn"><span><b>'+fillable.length+' dòng chưa có đủ mốc.</b> Mốc đang dùng nhiều nhất ở kênh (GMV/h / NMV): '+sug+'</span><button type="button" class="btn-mini" id="ckFill">Điền mốc này cho '+fillable.length+' dòng</button></div>' : '')
+      + (fillable.length ? '<div class="ck-info ck-warn"><span><b>'+fillable.length+' dòng chưa có đủ mốc.</b> Chọn rank, nhập tay, hoặc dùng mốc phổ biến nhất ở kênh (GMV/h / NMV): '+sug+'</span><button type="button" class="btn-mini" id="ckFill">Điền mốc này cho '+fillable.length+' dòng</button></div>' : '')
       + '<div class="ck-bulk" id="ckBulk" style="display:none"></div>'
-      + '<div class="ck-scroll">'+head
+      + '<div class="ck-scroll"><div class="ck-row ck-head"><label class="ck-chk"><input type="checkbox" id="ckAll" aria-label="Chọn tất cả"></label><span>Nhân viên</span>'+CK_HEAD+'</div>'
         + (need.length?'<div class="ck-sec ck-sec-bad">Cần bổ sung ('+need.length+')</div>'+need.join(''):'')
         + (ok.length?'<div class="ck-sec">'+(info[CK.chan].moc||q?'Đã đủ':'Đang live')+' ('+ok.length+')</div>'+ok.join(''):'')
         + (idle.length?'<button type="button" class="ck-sec ck-idle" id="ckIdle">'+(CK.idle||q?'▾':'▸')+' Đã có mốc, tháng này không live ('+idle.length+')</button>'+(CK.idle||q?idle.join(''):''):'')
         + (!rows.length?'<div class="cfg-empty" style="padding:18px 10px;">'+(q?'Không tìm thấy nhân viên này.':'Chưa có ai live ở kênh này trong tháng. Thêm người ở dưới để đặt mốc trước.')+'</div>':'')
       + '</div>'
       + (q?'':'<div class="ck-add"><span>Người mới, chưa có ca ở <b>'+esc(CK.chan)+'</b>:</span><input list="ckNames" id="ckAddName" placeholder="Tên nhân viên" aria-label="Tên nhân viên"><datalist id="ckNames">'+ckStaff_().map(function(n){ return '<option value="'+esc(n)+'">'; }).join('')+'</datalist>'
-        + '<select id="ckAddRole" aria-label="Vai trò"><option value="Host">Host</option><option value="Tro">Trợ live</option></select><button type="button" class="btn-ghost" id="ckAddBtn">Thêm vào bảng</button></div>')
-      + '<div class="ck-save" id="ckSave" style="display:none"></div>';
+        + '<select id="ckAddRole" aria-label="Vai trò"><option value="Host">Host</option><option value="Tro">Trợ live</option></select><button type="button" class="btn-ghost" id="ckAddBtn">Thêm vào bảng</button></div>');
     st = el.querySelector('.ck-scroll'); if(st) st.scrollTop = top;
-    ckBind_(el); ckBulkBar_(); ckSaveBar_();
-  }
-  function ckStaff_(){
-    var sc = (state.payCfg||{}).scopeNames;
-    return (state.staffFull||[]).filter(function(s){ return !sc || sc.indexOf(s.name.toLowerCase())>=0; }).map(function(s){ return s.name; });
-  }
-  function ckBind_(el){
+
     var each = function(sel, fn){ Array.prototype.forEach.call(el.querySelectorAll(sel), fn); };
     var rowOf = function(x){ return CK.rows[Number(x.closest('.ck-row').getAttribute('data-i'))]; };
+    ckBindRows_(el, CK.rows);
     each('.ck-chan', function(b){ b.onclick = function(){ CK.chan = b.getAttribute('data-c'); CK.q = ''; CK.sel = {}; renderCfgKenh(true); }; });
     if($('ckOther')) $('ckOther').onchange = function(){ if(this.value){ CK.chan = this.value; CK.q = ''; CK.sel = {}; renderCfgKenh(true); } };
-    $('ckMonth').onchange = function(){ CK.month = this.value; renderCfgKenh(true); };
-    $('ckSearch').oninput = function(){
-      CK.q = this.value; clearTimeout(CK.t);
-      CK.t = setTimeout(function(){ renderCfgKenh(true); var s = $('ckSearch'); s.focus(); s.setSelectionRange(s.value.length, s.value.length); }, 200);
-    };
+    ckSearchBox_('ckSearch', 'q');
     if($('ckIdle')) $('ckIdle').onclick = function(){ CK.idle = !CK.idle; renderCfgKenh(true); };
     if($('ckFill')) $('ckFill').onclick = function(){
       var n = 0;
-      CK.rows.forEach(function(r){
-        var s = ckSuggest_(r.chan, r.role); if(!(r.hours>0) || !s) return;
-        var g = ckVal_(r,'g')>0, k = ckVal_(r,'n')>0; if(g && k) return;
-        if(!g) ckSet_(r,'g',s.g); if(!k) ckSet_(r,'n',s.n); n++;
-      });
+      CK.rows.filter(canFill).forEach(function(r){ var s = ckSuggest_(r.chan, r.role); if(!(ckVal_(r,'g')>0)) ckSet_(r,'g',s.g); if(!(ckVal_(r,'n')>0)) ckSet_(r,'n',s.n); n++; });
       renderCfgKenh(true); toast('Đã điền '+n+' dòng. Kiểm tra lại rồi bấm Lưu.');
     };
-    $('ckAll').onchange = function(){ var on = this.checked; CK.sel = {}; if(on) each('.ck-row[data-i]', function(x){ var r = CK.rows[Number(x.getAttribute('data-i'))]; CK.sel[ckL_(r.name)+'|'+r.chan+'|'+r.role] = 1; }); each('.ck-sel', function(c){ c.checked = on; }); ckBulkBar_(); };
-    each('.ck-sel', function(c){ c.onchange = function(){ var r = rowOf(c), k = ckL_(r.name)+'|'+r.chan+'|'+r.role; if(c.checked) CK.sel[k] = 1; else delete CK.sel[k]; ckBulkBar_(); }; });
-    each('.ck-in', function(i){
-      i.addEventListener('input', function(){
-        var r = rowOf(i), f = i.getAttribute('data-f'); ckSet_(r, f, unfmtNum(i.value));
-        var k = ckKey_(r,f); i.classList.toggle('ck-dirty', !!CK.draft[k]);
-        if(f==='g'||f==='n'){ var s = i.closest('.ck-row').querySelector('.ck-reach[data-r="'+f+'"]'); if(s) s.innerHTML = ckReachHTML_(r,f); }
-        if(f==='rate') each('.ck-in[data-f="rate"]', function(o){ if(o!==i && ckKey_(rowOf(o),'rate')===k){ o.value = i.value; o.classList.toggle('ck-dirty', !!CK.draft[k]); } });
-        i.closest('.ck-row').querySelector('.ck-missbox').innerHTML = ckMissHTML_(r);
-        ckSaveBar_();
-      });
-      i.addEventListener('keydown', function(e){ // Enter: xuống ô cùng cột
-        if(e.key!=='Enter') return; e.preventDefault();
-        var a = Array.prototype.slice.call(el.querySelectorAll('.ck-in[data-f="'+i.getAttribute('data-f')+'"]')), n = a[a.indexOf(i)+1]; if(n){ n.focus(); n.select(); }
-      });
-    });
-    each('.ck-scope', function(b){ b.onclick = function(){ ckToggleScope_(rowOf(b)); }; });
+    $('ckAll').onchange = function(){ var on = this.checked; CK.sel = {}; if(on) each('.ck-row[data-i]', function(x){ CK.sel[ckSelKey_(CK.rows[Number(x.getAttribute('data-i'))])] = 1; }); each('.ck-sel', function(c){ c.checked = on; }); ckBulkBar_(); };
+    each('.ck-sel', function(c){ c.onchange = function(){ var k = ckSelKey_(rowOf(c)); if(c.checked) CK.sel[k] = 1; else delete CK.sel[k]; ckBulkBar_(); }; });
     if($('ckAddBtn')) $('ckAddBtn').onclick = function(){
       var v = ckL_($('ckAddName').value), name = ckStaff_().filter(function(n){ return ckL_(n)===v; })[0], role = $('ckAddRole').value;
       if(!name){ toast('Chọn tên có trong danh sách nhân sự.', true); return; }
       if(CK.rows.some(function(r){ return ckL_(r.name)===v && r.role===role; })){ toast(name+' ('+ckRoleName_(role)+') đã có trong bảng.'); CK.idle = true; renderCfgKenh(true); return; }
       CK.extra.push({ name:name, chan:CK.chan, role:role }); renderCfgKenh(true);
     };
+    ckBulkBar_();
+  }
+  function ckSearchBox_(id, key){
+    $(id).oninput = function(){
+      CK[key] = this.value; clearTimeout(CK.t);
+      CK.t = setTimeout(function(){ renderCfgKenh(true); var s = $(id); if(s){ s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }, 200);
+    };
+  }
+  function ckStaff_(){
+    var sc = ckCfg_().scopeNames;
+    return (state.staffFull||[]).filter(function(s){ return !sc || sc.indexOf(s.name.toLowerCase())>=0; }).map(function(s){ return s.name; });
   }
   function ckToggleScope_(r){
     var rate = ckRate_(r.name, r.chan), k = ckL_(r.name)+'|'+r.chan;
@@ -2754,25 +2835,194 @@
   }
   function ckBulkBar_(){
     var b = $('ckBulk'); if(!b) return;
-    var rows = CK.rows.filter(function(r){ return CK.sel[ckL_(r.name)+'|'+r.chan+'|'+r.role]; });
+    var rows = CK.rows.filter(function(r){ return CK.sel[ckSelKey_(r)]; });
     b.style.display = rows.length ? '' : 'none'; if(!rows.length) return;
-    if(!b.innerHTML) b.innerHTML = '<b id="ckBulkN"></b>'
-      + '<input type="text" inputmode="numeric" class="numfmt" id="ckBR" placeholder="Đơn giá giờ" aria-label="Đơn giá giờ"><input type="text" inputmode="numeric" class="numfmt" id="ckBG" placeholder="Mốc GMV/h" aria-label="Mốc GMV/h"><input type="text" inputmode="numeric" class="numfmt" id="ckBN" placeholder="Mốc NMV tháng" aria-label="Mốc NMV tháng"><input type="text" inputmode="numeric" class="numfmt" id="ckBM" placeholder="GMV tối thiểu" aria-label="GMV tối thiểu">'
-      + '<button type="button" class="btn-mini" id="ckBGo">Điền vào các dòng đã chọn</button><span class="ck-sub">Ô để trống sẽ giữ nguyên.</span>';
+    if(!b.innerHTML){
+      var f1 = function(id, ph){ return '<input type="text" inputmode="numeric" class="numfmt" id="'+id+'" placeholder="'+ph+'" aria-label="'+ph+'">'; };
+      b.innerHTML = '<b id="ckBulkN"></b><select id="ckBK" aria-label="Rank"><option value="-">Rank: giữ nguyên</option><option value="">Nhập tay</option>'
+        + (ckCfg_().ranks||[]).map(function(x){ return '<option value="'+esc(x.id)+'">'+esc(x.name)+'</option>'; }).join('')+'</select>'
+        + f1('ckBR','Đơn giá giờ')+f1('ckBG','Mốc GMV/h')+f1('ckBN','Mốc NMV tháng')+f1('ckBH','Giờ mục tiêu')+f1('ckBM','GMV tối thiểu')
+        + '<button type="button" class="btn-mini" id="ckBGo">Điền vào các dòng đã chọn</button><span class="ck-sub">Ô để trống sẽ giữ nguyên.</span>';
+    }
     $('ckBulkN').textContent = 'Đã chọn '+rows.length+' dòng';
     $('ckBGo').onclick = function(){
-      var f = { rate:$('ckBR').value, g:$('ckBG').value, n:$('ckBN').value, m:$('ckBM').value }, any = false;
-      Object.keys(f).forEach(function(k){ if(f[k]==='') return; any = true; rows.forEach(function(r){ ckSet_(r, k, unfmtNum(f[k])); }); });
-      if(!any){ toast('Nhập ít nhất 1 giá trị cần điền.', true); return; }
+      var f = { rate:$('ckBR').value, g:$('ckBG').value, n:$('ckBN').value, h:$('ckBH').value, m:$('ckBM').value }, any = false, rid = $('ckBK').value, rk = ckRank_(rid), skip = 0;
+      if(rid!=='-'){ any = true; rows.forEach(function(r){ if(ckNv_(r.name).gop) return; if(rk && rk.role && rk.role!==r.role){ skip++; return; } ckSet_(r,'rank',rid); }); }
+      Object.keys(f).forEach(function(k){ if(f[k]==='') return; any = true; rows.forEach(function(r){ if(k!=='rate' && ckNv_(r.name).gop) return; ckSet_(r, k, unfmtNum(f[k])); }); });
+      if(!any){ toast('Chọn rank hoặc nhập ít nhất 1 giá trị cần điền.', true); return; }
+      if(skip) toast('Bỏ qua '+skip+' dòng khác vị trí với rank '+rk.name+'.', true);
       CK.sel = {}; renderCfgKenh(true);
     };
   }
+
+  /* ---- mục 2: gộp kênh + giờ đặc biệt ---- */
+  function ckMin_(t){ var p = String(t||'').split(':'); return (Number(p[0])||0)*60 + (Number(p[1])||0); }
+  function ckSlotLabel_(s){ return s.name+' +'+ckNum_(s.add)+'h'; }
+  /** Số giờ được cộng nếu gắn khung này (cùng cách tính với máy chủ: làm một phần thì cộng theo tỷ lệ). */
+  function ckSlotHours_(shifts, sl){
+    var a = ckMin_(sl.from), b = ckMin_(sl.to), seen = {}, n = 0; if(b<=a) b += 1440;
+    shifts.forEach(function(r){
+      var day = Math.round(Date.parse(String(r.date).slice(0,10)+'T00:00:00Z')/60000), s = ckMin_(r.start), e = ckMin_(r.end); if(e<s) e += 1440;
+      [-1440,0,1440].forEach(function(o){ for(var t=Math.max(s,a+o); t<Math.min(e,b+o); t++) if(!seen[day+t]){ seen[day+t] = 1; n++; } });
+    });
+    return n/(b-a)*sl.add;
+  }
+  function renderCkNv_(){
+    var el = $('cfgNv'), month = ckMonth_(), slots = ckCfg_().slots||[], own = ckOwner_(), people = {};
+    (state.records||[]).forEach(function(r){
+      if(r.open || !r.name || String(r.date).slice(0,7)!==month) return;
+      var k = ckL_(r.name), p = people[k] || (people[k] = { name:r.name, chans:{}, h:{Host:0,Tro:0}, shifts:[] });
+      p.chans[r.channel] = (p.chans[r.channel]||0) + (Number(r.hours)||0); p.h[ckRole_(r.position)] += Number(r.hours)||0; p.shifts.push(r);
+    });
+    (ckCfg_().nv||[]).forEach(function(n){ if((n.gop || n.slots.length) && !people[ckL_(n.name)]) people[ckL_(n.name)] = { name:n.name, chans:{}, h:{Host:0,Tro:0}, shifts:[] }; });
+    var q = ckL_(CK.nvQ), allRows = ckRows_('*', month), rows = [], total = 0;
+    var list = Object.keys(people).map(function(k){ return people[k]; }).filter(function(p){
+      var nv = ckNv_(p.name), n = Object.keys(p.chans).length;
+      return (!q || ckL_(p.name).indexOf(q)>=0) && (!CK.nvChan || p.chans[CK.nvChan]!=null) && (!CK.nvF || (CK.nvF==='multi' ? n>1 : CK.nvF==='gop' ? nv.gop : nv.slots.length));
+    }).sort(function(a,b){ return a.name.localeCompare(b.name,'vi'); });
+    var html = list.map(function(p){
+      var nv = ckNv_(p.name), d = !!CK.nv[ckL_(p.name)], chans = Object.keys(p.chans).sort(function(a,b){ return p.chans[b]-p.chans[a]; });
+      var sub = [p.h.Host?'Host '+ckNum_(p.h.Host)+'h':'', p.h.Tro?'Trợ live '+ckNum_(p.h.Tro)+'h':''].filter(Boolean).join(' · ') || 'chưa live tháng này';
+      var plus = 0;
+      var chips = slots.map(function(s){ var on = nv.slots.indexOf(s.id)>=0, h = ckSlotHours_(p.shifts, s); if(on) plus += h;
+        return '<button type="button" class="ck-chip'+(on?' on':'')+'" data-s="'+esc(s.id)+'" aria-pressed="'+on+'" title="Tháng này làm trong khung: được cộng '+ckNum_(h)+' giờ nếu gắn">'+(on?'✓ ':'')+esc(s.name)+(h?' <span>'+ckNum_(h)+'h</span>':'')+'</button>'; }).join('');
+      total += plus;
+      var out = '<div class="ck-row nv-row'+(d?' nv-dirty':'')+'" data-n="'+esc(p.name)+'"><label class="ck-chk"><input type="checkbox" class="nv-sel"'+(CK.nvSel[ckL_(p.name)]?' checked':'')+' aria-label="Chọn '+esc(p.name)+'"></label>'
+        + '<div class="ck-who"><b>'+esc(p.name)+'</b>'+(d?' <span class="ck-miss ck-filled" style="display:inline">chưa lưu</span>':'')+'<div class="ck-sub">'+sub+(chans.length?' · '+chans.map(esc).join(', '):'')+'</div></div>'
+        + '<div class="ck-cell" data-l="Cách tính thưởng">'+(own ? '<div class="ck-seg"><button type="button" class="nv-gop'+(nv.gop?'':' on')+'" data-g="0" aria-pressed="'+!nv.gop+'">Theo kênh</button><button type="button" class="nv-gop'+(nv.gop?' on':'')+'" data-g="1" aria-pressed="'+nv.gop+'">Gộp kênh</button></div>' : '<span class="ck-ro">'+(nv.gop?'Gộp mọi kênh':'Theo từng kênh')+'</span>')+'</div>'
+        + '<div class="ck-cell" data-l="Giờ đặc biệt"><div class="ck-chips">'+(chips||'<span class="ck-sub">Chưa có khung giờ nào.</span>')+'</div>'+(plus?'<span class="ck-sub">Tháng này được cộng <b>'+ckNum_(plus)+' giờ</b> lương</span>':'')+'</div></div>';
+      if(nv.gop && own) allRows.filter(function(r){ return ckL_(r.name)===ckL_(p.name); }).forEach(function(r){ rows.push(r); out += ckRowHTML_(r, rows.length-1, false); });
+      return out;
+    }).join('');
+    var st = el.querySelector('.ck-scroll'), top = st ? st.scrollTop : 0;
+    el.innerHTML = '<p class="hint" style="margin:0 0 10px;">'
+        + '<b>Gộp kênh:</b> cộng GMV và giờ của mọi kênh lại rồi so với một mốc riêng của nhân sự (Host và Trợ live tính riêng). <b>Giờ đặc biệt:</b> làm trọn khung thì được cộng đủ số giờ của khung vào lương giờ, làm một phần thì cộng theo tỷ lệ.'+(own?'':' Bật/tắt gộp kênh do Owner thực hiện.')+'</p>'
+      + '<details class="ck-help ck-slots"'+(CK.slotOpen?' open':'')+'><summary>Khung giờ đặc biệt: '+(slots.map(function(s){ return esc(ckSlotLabel_(s)); }).join(' · ')||'chưa có')+(own?' (bấm để sửa)':'')+'</summary>'
+        + (own ? '<div>'+slots.concat([{ id:'', name:'', from:'', to:'', add:1 }]).map(function(s){
+            return '<div class="ck-slot" data-id="'+esc(s.id)+'"><input class="sl-n" placeholder="'+(s.id?'Tên khung':'Thêm khung mới: tên')+'" aria-label="Tên khung" value="'+esc(s.name)+'"><label>từ <input type="time" class="sl-f" value="'+esc(s.from)+'"></label><label>đến <input type="time" class="sl-t" value="'+esc(s.to==='24:00'?'00:00':s.to)+'"></label><label>cộng <input type="number" class="sl-a" min="0.25" max="5" step="0.25" value="'+s.add+'"> giờ</label>'
+              + '<button type="button" class="btn-mini sl-save">'+(s.id?'Lưu':'Thêm')+'</button>'+(s.id?'<button type="button" class="ck-scope sl-del">Xoá</button>':'')+'</div>'; }).join('')+'</div>' : '')
+      + '</details>'
+      + '<div class="cfg-filterbar"><input type="text" id="nvSearch" class="list-search" placeholder="🔍 Tìm nhân sự…" autocomplete="off" value="'+esc(CK.nvQ)+'">'
+        + '<select id="nvChan" aria-label="Lọc kênh"><option value="">Tất cả kênh</option>'+ckChans_().map(function(c){ return '<option'+(c===CK.nvChan?' selected':'')+' value="'+esc(c)+'">'+esc(c)+'</option>'; }).join('')+'</select>'
+        + '<select id="nvF" aria-label="Lọc nhân sự">'+[['','Mọi nhân sự'],['multi','Live từ 2 kênh'],['gop','Đang gộp kênh'],['slot','Có giờ đặc biệt']].map(function(o){ return '<option value="'+o[0]+'"'+(o[0]===CK.nvF?' selected':'')+'>'+o[1]+'</option>'; }).join('')+'</select></div>'
+      + '<div class="ck-bulk" id="nvBulk" style="display:none"></div>'
+      + '<div class="ck-scroll"><div class="ck-row nv-row ck-head"><label class="ck-chk"><input type="checkbox" id="nvAll" aria-label="Chọn tất cả"></label><span>Nhân sự ('+list.length+')</span><span>Cách tính thưởng</span><span>Giờ đặc biệt (bấm để gắn)</span></div>'
+        + (html || '<div class="cfg-empty" style="padding:18px 10px;">Không có nhân sự phù hợp.</div>')+'</div>'
+      + (total ? '<p class="ck-sub" style="margin-top:8px;">Tổng giờ cộng thêm của danh sách trên trong tháng '+ckMonthVN_(month)+': <b>'+ckNum_(total)+' giờ</b>.</p>' : '');
+    st = el.querySelector('.ck-scroll'); if(st) st.scrollTop = top;
+
+    var each = function(sel, fn){ Array.prototype.forEach.call(el.querySelectorAll(sel), fn); };
+    var nameOf = function(x){ return x.closest('.nv-row').getAttribute('data-n'); };
+    ckBindRows_(el, rows);
+    ckSearchBox_('nvSearch', 'nvQ');
+    $('nvChan').onchange = function(){ CK.nvChan = this.value; renderCfgKenh(true); };
+    $('nvF').onchange = function(){ CK.nvF = this.value; renderCfgKenh(true); };
+    each('.nv-gop', function(b){ b.onclick = function(){ ckNvSet_(nameOf(b), { gop:b.getAttribute('data-g')==='1' }); renderCfgKenh(true); }; });
+    each('.ck-chip[data-s]', function(b){ b.onclick = function(){
+      var n = nameOf(b), id = b.getAttribute('data-s'), s = ckNv_(n).slots; ckNvSet_(n, { slots:s.indexOf(id)>=0 ? s.filter(function(x){ return x!==id; }) : s.concat([id]) }); renderCfgKenh(true);
+    }; });
+    each('.nv-sel', function(c){ c.onchange = function(){ var k = ckL_(nameOf(c)); if(c.checked) CK.nvSel[k] = nameOf(c); else delete CK.nvSel[k]; ckNvBulk_(); }; });
+    $('nvAll').onchange = function(){ var on = this.checked; CK.nvSel = {}; if(on) list.forEach(function(p){ CK.nvSel[ckL_(p.name)] = p.name; }); each('.nv-sel', function(c){ c.checked = on; }); ckNvBulk_(); };
+    var det = el.querySelector('.ck-slots'); if(det) det.ontoggle = function(){ CK.slotOpen = det.open; };
+    each('.sl-save', function(b){ b.onclick = function(){
+      var r = b.closest('.ck-slot'), v = function(c){ return r.querySelector(c).value; };
+      ckSimple_('saveGioDacBiet', { id:r.getAttribute('data-id'), name:v('.sl-n'), from:v('.sl-f'), to:v('.sl-t'), add:Number(v('.sl-a')) }, 'Đã lưu khung giờ.');
+    }; });
+    each('.sl-del', function(b){ b.onclick = function(){ var id = b.closest('.ck-slot').getAttribute('data-id'); confirmDialog('Xoá khung giờ này?', function(){ ckSimple_('deleteGioDacBiet', id, 'Đã xoá khung giờ.'); }, { danger:true, okText:'Xoá' }); }; });
+    ckNvBulk_();
+  }
+  function ckNvBulk_(){
+    var b = $('nvBulk'); if(!b) return;
+    var names = Object.keys(CK.nvSel).map(function(k){ return CK.nvSel[k]; }), slots = ckCfg_().slots||[];
+    b.style.display = names.length ? '' : 'none'; if(!names.length) return;
+    b.innerHTML = '<b>Đã chọn '+names.length+' người</b>'
+      + (ckOwner_() ? '<button type="button" class="btn-mini" data-a="gop1">Bật gộp kênh</button><button type="button" class="btn-mini" data-a="gop0">Tính theo kênh</button>' : '')
+      + (slots.length ? '<span class="ck-bsep">Giờ đặc biệt:</span>'+slots.map(function(s){ return '<label class="ck-bchk"><input type="checkbox" class="nv-bs" value="'+esc(s.id)+'" checked> '+esc(s.name)+'</label>'; }).join('')
+        + '<button type="button" class="btn-mini" data-a="add">Gắn</button><button type="button" class="btn-mini" data-a="del">Bỏ gắn</button>' : '');
+    Array.prototype.forEach.call(b.querySelectorAll('[data-a]'), function(x){ x.onclick = function(){
+      var a = x.getAttribute('data-a'), ids = Array.prototype.map.call(b.querySelectorAll('.nv-bs:checked'), function(c){ return c.value; });
+      if((a==='add'||a==='del') && !ids.length){ toast('Chọn ít nhất 1 khung giờ.', true); return; }
+      names.forEach(function(n){
+        if(a==='gop1' || a==='gop0'){ ckNvSet_(n, { gop:a==='gop1' }); return; }
+        var rest = ckNv_(n).slots.filter(function(s){ return ids.indexOf(s)<0; }); ckNvSet_(n, { slots:a==='add' ? rest.concat(ids) : rest });
+      });
+      CK.nvSel = {}; renderCfgKenh(true); toast('Đã áp dụng cho '+names.length+' người. Bấm Lưu để hoàn tất.');
+    }; });
+  }
+  /** Gọi máy chủ cho 1 thao tác lưu ngay (rank, khung giờ) rồi tải lại cấu hình. */
+  function ckSimple_(fn, arg, msg){
+    overlay(true);
+    google.script.run.withSuccessHandler(function(res){
+      overlay(false); if(authGate(res)) return;
+      if(!res||!res.success){ toast((res&&res.error)||'Không lưu được.', true); return; }
+      CK.rankEdit = null; invalidatePayCache(); toast(msg); loadPayrollConfig(function(){ renderCfgKenh(true); });
+    }).withFailureHandler(onFailure)[fn](AUTH.token, ckMonth_(), arg);
+  }
+
+  /* ---- mục 3: bộ rank ---- */
+  function renderCkRank_(){
+    var el = $('cfgRank'), own = ckOwner_(), ranks = ckCfg_().ranks||[], use = {};
+    (ckCfg_().moc||[]).forEach(function(m){ if(m.rankId && (m.channel==='*') === ckNvSaved_(m.name).gop) use[m.rankId] = (use[m.rankId]||0)+1; });
+    var F = [['mocGmv','GMV tháng','đ'],['mocGmvh','GMV / giờ','đ'],['gio','Giờ live thực tế','giờ'],['diem','Điểm phòng live',''],['minGmv','GMV tối thiểu để có thưởng','đ']];
+    var form = function(r){
+      return '<div class="ck-rcard ck-redit" data-id="'+esc(r.id||'')+'"><div class="ck-rf"><label>Tên rank<input class="rk-name" value="'+esc(r.name||'')+'" placeholder="VD: Host S"></label>'
+        + '<label>Vị trí<select class="rk-role"><option value="Host"'+(r.role==='Host'?' selected':'')+'>Host live</option><option value="Tro"'+(r.role==='Tro'?' selected':'')+'>Trợ live</option><option value=""'+(r.id&&!r.role?' selected':'')+'>Dùng cho cả hai</option></select></label>'
+        + '<label class="ck-rwide">Mô tả<input class="rk-desc" value="'+esc(r.desc||'')+'" placeholder="VD: Chuyên nghiệp"></label>'
+        + F.map(function(f){ var dec = f[0]==='diem'||f[0]==='gio'; return '<label>'+f[1]+'<input class="rk-v'+(dec?'" type="number" min="0" step="0.1"':' numfmt" inputmode="numeric"')+' data-k="'+f[0]+'" value="'+(r[f[0]]?(dec?r[f[0]]:fmtThousand(r[f[0]])):'')+'" placeholder="'+(f[0]==='minGmv'?'Không áp dụng':'0')+'"></label>'; }).join('')
+        + '</div><div class="ck-rbtn"><button type="button" class="btn-mini rk-save">Lưu rank</button><button type="button" class="btn-ghost rk-cancel">Huỷ</button></div></div>';
+    };
+    var card = function(r){
+      if(own && CK.rankEdit===r.id) return form(r);
+      return '<div class="ck-rcard" data-id="'+esc(r.id)+'"><h3>'+esc(r.name)+' <span class="pill '+(r.role==='Host'?'host':'la')+'">'+(r.role?ckRoleName_(r.role):'Host + Trợ live')+'</span></h3><div class="ck-sub">'+(esc(r.desc)||'&nbsp;')+'</div>'
+        + F.map(function(f){ var v = r[f[0]]; if(f[0]==='minGmv' && !v) return ''; return '<div class="ck-rline"><span>'+f[1]+'</span><b>'+(v ? (f[0]==='diem'||f[0]==='gio' ? ckNum_(v) : fmtThousand(v)+' đ') : '—')+'</b></div>'; }).join('')
+        + '<div class="ck-sub">'+(use[r.id]?'Đang gán cho '+use[r.id]+' dòng':'Chưa gán cho ai')+'</div>'
+        + '<div class="ck-rbtn"><button type="button" class="btn-mini rk-assign">Gán nhân sự</button>'+(own?'<button type="button" class="btn-ghost rk-edit">Sửa mục tiêu</button><button type="button" class="ck-scope rk-del">Xoá</button>':'')+'</div></div>';
+    };
+    var as = CK.assign, asHTML = '';
+    if(as && ckRank_(as.id)){
+      var rk = ckRank_(as.id), chans = ckChans_(), month = ckMonth_();
+      if(as.chan!=='*' && chans.indexOf(as.chan)<0) as.chan = chans.indexOf(CK.chan)>=0 ? CK.chan : (chans[0]||'');
+      as.rows = ckRows_(as.chan, month).filter(function(r){ return (!rk.role || r.role===rk.role) && ckNv_(r.name).gop === (as.chan==='*'); });
+      asHTML = '<div class="ck-assign" id="ckAssign"><div class="ck-top"><h3>Gán rank '+esc(rk.name)+'</h3><select id="asChan" aria-label="Kênh">'+(ckOwner_()?'<option value="*"'+(as.chan==='*'?' selected':'')+'>Người tính gộp kênh</option>':'')+chans.map(function(c){ return '<option'+(c===as.chan?' selected':'')+' value="'+esc(c)+'">'+esc(c)+'</option>'; }).join('')+'</select></div>'
+        + '<div class="ck-aslist">'+(as.rows.map(function(r,i){ var cur = ckRank_(ckVal_(r,'rank')); return '<label><input type="checkbox" data-i="'+i+'"'+(cur&&cur.id===rk.id?' checked':'')+'><span><b>'+esc(r.name)+'</b> '+(rk.role?'':ckRoleName_(r.role)+' ')+'<small>'+(r.hours>0?ckNum_(r.hours)+'h · '+fmtShort(r.gmv/r.hours)+'/h · GMV '+fmtShort(r.gmv):'chưa live tháng này')+(cur?' · đang là '+esc(cur.name):'')+'</small></span></label>'; }).join('')
+          || '<div class="cfg-empty">'+(as.chan==='*'?'Chưa có ai bật gộp kênh ở vị trí này. Bật ở mục Gộp kênh &amp; giờ đặc biệt.':'Không có nhân sự phù hợp ở kênh này.')+'</div>')+'</div>'
+        + '<div class="ck-rbtn"><button type="button" class="btn-mini" id="asGo">Áp dụng</button><button type="button" class="btn-ghost" id="asNo">Đóng</button></div></div>';
+    }
+    el.innerHTML = '<p class="hint" style="margin:0 0 12px;">Gán rank thì nhân sự dùng mục tiêu của rank. Ai không gán rank thì nhập mốc tay ở mục <b>Mốc &amp; đơn giá theo kênh</b>. Sửa mục tiêu của rank là đổi cho mọi người đang gán rank đó.</p>'
+      + asHTML
+      + '<div class="ck-rgrid">'+ranks.map(card).join('')+(own ? (CK.rankEdit==='new' ? form({ role:'Host' }) : '<button type="button" class="ck-rcard ck-radd" id="rkNew">＋ Thêm rank</button>') : '')+'</div>';
+
+    var each = function(sel, fn){ Array.prototype.forEach.call(el.querySelectorAll(sel), fn); }, idOf = function(x){ return x.closest('.ck-rcard').getAttribute('data-id'); };
+    if($('rkNew')) $('rkNew').onclick = function(){ CK.rankEdit = 'new'; renderCfgKenh(true); el.querySelector('.rk-name').focus(); };
+    each('.rk-edit', function(b){ b.onclick = function(){ CK.rankEdit = idOf(b); renderCfgKenh(true); }; });
+    each('.rk-cancel', function(b){ b.onclick = function(){ CK.rankEdit = null; renderCfgKenh(true); }; });
+    each('.rk-del', function(b){ b.onclick = function(){ var id = idOf(b); confirmDialog('Xoá rank "'+ckRank_(id).name+'"?', function(){ ckSimple_('deleteRank', id, 'Đã xoá rank.'); }, { danger:true, okText:'Xoá' }); }; });
+    each('.rk-save', function(b){ b.onclick = function(){
+      var c = b.closest('.ck-rcard'), it = { id:c.getAttribute('data-id'), name:c.querySelector('.rk-name').value.trim(), role:c.querySelector('.rk-role').value, desc:c.querySelector('.rk-desc').value.trim() };
+      Array.prototype.forEach.call(c.querySelectorAll('.rk-v'), function(i){ it[i.getAttribute('data-k')] = i.type==='number' ? Number(i.value)||0 : unfmtNum(i.value); });
+      if(!it.name){ toast('Nhập tên rank.', true); return; }
+      if(!(it.mocGmv>0) || !(it.mocGmvh>0)){ toast('Nhập GMV tháng và GMV/giờ.', true); return; }
+      var go = function(){ ckSimple_('saveRank', it, 'Đã lưu rank '+it.name+'.'); };
+      if(use[it.id]) confirmDialog('Rank này đang gán cho '+use[it.id]+' dòng. Thưởng của họ từ tháng '+ckMonthVN_(ckMonth_())+' sẽ tính theo mục tiêu mới.', go, { okText:'Lưu' }); else go();
+    }; });
+    each('.rk-assign', function(b){ b.onclick = function(){ CK.assign = { id:idOf(b), chan:(CK.assign&&CK.assign.chan)||CK.chan }; renderCfgKenh(true); $('ckAssign').scrollIntoView({ block:'nearest' }); }; });
+    if($('asChan')) $('asChan').onchange = function(){ CK.assign.chan = this.value; renderCfgKenh(true); };
+    if($('asNo')) $('asNo').onclick = function(){ CK.assign = null; renderCfgKenh(true); };
+    if($('asGo')) $('asGo').onclick = function(){
+      var a = CK.assign, n = 0;
+      Array.prototype.forEach.call(el.querySelectorAll('.ck-aslist input'), function(c){ var r = a.rows[Number(c.getAttribute('data-i'))], cur = ckVal_(r,'rank'); if(c.checked && cur!==a.id){ ckSet_(r,'rank',a.id); n++; } else if(!c.checked && cur===a.id){ ckSet_(r,'rank',''); n++; } });
+      if(!n){ toast('Chưa có thay đổi nào.'); return; }
+      renderCfgKenh(true); toast('Đã đổi rank cho '+n+' dòng. Bấm Lưu để hoàn tất.');
+    };
+  }
+
+  /* ---- lưu ---- */
   function ckSaveBar_(){
     var b = $('ckSave'); if(!b) return;
-    var n = ckDirtyRows_(); b.style.display = n ? '' : 'none'; document.body.classList.toggle('ck-has-draft', !!n); if(!n){ b.innerHTML = ''; return; }
-    var chans = {}; Object.keys(CK.draft).forEach(function(k){ chans[CK.draft[k].chan] = 1; });
+    var n = ckDirtyRows_(), show = n && ['kenh','nv','rank'].indexOf(CK.pane)>=0; b.style.display = show ? '' : 'none'; document.body.classList.toggle('ck-has-draft', !!show); if(!show){ b.innerHTML = ''; return; }
+    var chans = {}; Object.keys(CK.draft).forEach(function(k){ chans[CK.draft[k].chan==='*'?'Mốc gộp':CK.draft[k].chan] = 1; }); if(Object.keys(CK.nv).length) chans['Gộp kênh / giờ đặc biệt'] = 1;
     b.innerHTML = '<span><b>'+n+' thay đổi chưa lưu</b> · '+Object.keys(chans).map(esc).join(', ')+'</span><span class="ck-save-btns"><button type="button" class="btn-ghost" id="ckUndo">Bỏ thay đổi</button><button type="button" class="btn" id="ckSaveBtn">Lưu tất cả</button></span>';
-    $('ckUndo').onclick = function(){ confirmDialog('Bỏ '+n+' thay đổi chưa lưu?', function(){ CK.draft = {}; CK.sep = {}; renderCfgKenh(true); }, { danger:true, okText:'Bỏ thay đổi' }); };
+    $('ckUndo').onclick = function(){ confirmDialog('Bỏ '+n+' thay đổi chưa lưu?', function(){ CK.draft = {}; CK.nv = {}; CK.sep = {}; renderCfgKenh(true); }, { danger:true, okText:'Bỏ thay đổi' }); };
     $('ckSaveBtn').onclick = ckSaveAll_;
   }
   function ckSaveAll_(){
@@ -2784,19 +3034,32 @@
       j.keys.push(k); j.set[d.f==='rate'?d.role:d.f] = d.v;
     });
     var list = Object.keys(jobs).map(function(id){
-      var j = jobs[id];
-      if(j.type==='gio'){ var c = ckRateRow_(j.name, j.chan) || (j.chan && ckRateRow_(j.name,'')) || {host:0,tro:0}; j.host = j.set.Host!=null?j.set.Host:Number(c.host)||0; j.tro = j.set.Tro!=null?j.set.Tro:Number(c.tro)||0; if((j.set.Host>0&&j.set.Host>1000000)||(j.set.Tro>1000000)) odd.push(j.name+': đơn giá giờ trên 1 triệu'); }
-      else { var m = ckMoc_(j.name,j.chan,j.role) || {}; j.g = j.set.g!=null?j.set.g:Number(m.mocGmvh)||0; j.n = j.set.n!=null?j.set.n:Number(m.mocNmv)||0; j.m = j.set.m!=null?j.set.m:Number(m.minGmv)||0;
-        if(j.g>0 && j.n>0 && j.g>=j.n) odd.push(j.name+' ('+j.chan+', '+ckRoleName_(j.role)+'): mốc GMV/h không nhỏ hơn mốc NMV tháng');
-        else if((j.g>0) !== (j.n>0)) odd.push(j.name+' ('+j.chan+', '+ckRoleName_(j.role)+'): mới có '+(j.g>0?'mốc GMV/h, thiếu mốc NMV':'mốc NMV, thiếu mốc GMV/h')); }
+      var j = jobs[id], who = j.name+' ('+(j.chan==='*'?'gộp kênh':j.chan)+', '+ckRoleName_(j.role)+')';
+      if(j.type==='gio'){ var c = ckRateRow_(j.name, j.chan) || (j.chan && ckRateRow_(j.name,'')) || {host:0,tro:0}; j.host = j.set.Host!=null?j.set.Host:Number(c.host)||0; j.tro = j.set.Tro!=null?j.set.Tro:Number(c.tro)||0; if(j.set.Host>1000000||j.set.Tro>1000000) odd.push(j.name+': đơn giá giờ trên 1 triệu'); }
+      else {
+        var m = ckMoc_(j.name,j.chan,j.role) || {}, v = function(f, old){ return j.set[f]!=null ? j.set[f] : old; };
+        j.rank = v('rank', ckRank_(m.rankId)?m.rankId:''); j.g = v('g', Number(m.mocGmvh)||0); j.n = v('n', Number(m.mocNmv)||0); j.m = v('m', Number(m.minGmv)||0); j.h = v('h', Number(m.gio)||0);
+        if(!j.rank){
+          if(j.g>0 && j.n>0 && j.g>=j.n) odd.push(who+': mốc GMV/h không nhỏ hơn mốc tháng');
+          else if((j.g>0) !== (j.n>0)) odd.push(who+': mới có '+(j.g>0?'mốc GMV/h, thiếu mốc NMV':'mốc NMV, thiếu mốc GMV/h'));
+          if(j.h>400) odd.push(who+': giờ mục tiêu trên 400 giờ');
+        }
+      }
       return j;
     });
+    var nv = Object.keys(CK.nv).map(function(k){ return CK.nv[k]; });
+    if(nv.length) list.unshift({ type:'nv', items:nv });
+    nv.forEach(function(x){
+      if(!x.gop) return;
+      var has = ['Host','Tro'].some(function(ro){ var r = { name:x.name, chan:'*', role:ro }, g = ckGoal_(r); return g.g>0 && g.n>0; });
+      if(!has) odd.push(x.name+': bật gộp kênh nhưng chưa có mốc gộp, nên chỉ còn thưởng phần Điểm');
+    });
     if(!list.length) return;
-    if(odd.length){ confirmDialog('Có số cần xem lại:\n• '+odd.slice(0,8).join('\n• ')+(odd.length>8?'\n… và '+(odd.length-8)+' dòng nữa':'')+'\n\nVẫn lưu?', function(){ ckRunSave_(list); }, { okText:'Vẫn lưu' }); return; }
+    if(odd.length){ confirmDialog('Có chỗ cần xem lại:\n• '+odd.slice(0,8).join('\n• ')+(odd.length>8?'\n… và '+(odd.length-8)+' dòng nữa':'')+'\n\nVẫn lưu?', function(){ ckRunSave_(list); }, { okText:'Vẫn lưu' }); return; }
     ckRunSave_(list);
   }
   function ckRunSave_(list){
-    CK.saving = true; var i = 0, okN = 0, errs = [];
+    CK.saving = true; var i = 0, okN = 0, errs = [], month = ckMonth_();
     var btn = $('ckSaveBtn'); if(btn) btn.disabled = true;
     function done(){
       CK.saving = false; if(okN) invalidatePayCache(); renderCfgKenh(true);
@@ -2805,39 +3068,57 @@
     function next(){
       if(i >= list.length){ done(); return; }
       var j = list[i++]; if(btn) btn.textContent = 'Đang lưu '+i+'/'+list.length+'…';
+      var who = j.type==='nv' ? 'Gộp kênh / giờ đặc biệt' : j.name;
       var ok = function(res){
         if(authGate(res)){ CK.saving = false; return; }
-        if(!res || !res.success){ errs.push(j.name+': '+((res&&res.error)||'không lưu được')); next(); return; }
+        if(!res || !res.success){ errs.push(who+': '+((res&&res.error)||'không lưu được')); next(); return; }
+        if(j.type==='nv'){
+          state.payCfg.nv = (state.payCfg.nv||[]).filter(function(x){ return !j.items.some(function(y){ return ckL_(y.name)===ckL_(x.name); }); }).concat(j.items.map(function(x){ return { name:x.name, gop:x.gop, slots:x.slots }; }));
+          j.items.forEach(function(x){ delete CK.nv[ckL_(x.name)]; }); okN += j.items.length; next(); return;
+        }
         if(j.type==='gio'){ var h = ckRateRow_(j.name,j.chan); if(!h){ h = { name:j.name, channel:j.chan }; state.payCfg.hourly.push(h); } h.host = j.host; h.tro = j.tro; if(j.chan) delete CK.sep[ckL_(j.name)+'|'+j.chan]; }
-        else { var m = ckMoc_(j.name,j.chan,j.role); if(!m){ m = { name:j.name, channel:j.chan, role:j.role }; state.payCfg.moc.push(m); } m.mocGmvh = j.g; m.mocNmv = j.n; m.minGmv = j.m; }
+        else { var m = ckMoc_(j.name,j.chan,j.role); if(!m){ m = { name:j.name, channel:j.chan, role:j.role }; state.payCfg.moc.push(m); } m.rankId = j.rank; m.mocGmvh = j.g; m.mocNmv = j.n; m.minGmv = j.m; m.gio = j.h; }
         j.keys.forEach(function(k){ delete CK.draft[k]; }); okN++; next();
       };
-      var run = google.script.run.withSuccessHandler(ok).withFailureHandler(function(e){ errs.push(j.name+': '+((e&&e.message)||e)); next(); });
-      if(j.type==='gio') run.saveLuongGio(AUTH.token, j.name, j.chan, j.host, j.tro);
-      else run.saveThuongMoc(AUTH.token, j.name, j.chan, j.role, j.g, j.n, j.m);
+      var run = google.script.run.withSuccessHandler(ok).withFailureHandler(function(e){ errs.push(who+': '+((e&&e.message)||e)); next(); });
+      if(j.type==='nv') run.saveNvThuong(AUTH.token, month, j.items.map(function(x){ return ckOwner_() ? { name:x.name, gop:x.gop, slots:x.slots } : { name:x.name, slots:x.slots }; }));
+      else if(j.type==='gio') run.saveLuongGio(AUTH.token, j.name, j.chan, j.host, j.tro);
+      else run.saveThuongMoc(AUTH.token, j.name, j.chan, j.role, j.g, j.n, j.m, { rankId:j.rank, gio:j.h, month:month });
     }
     next();
   }
   window.addEventListener('beforeunload', function(e){ if(ckDirtyRows_()){ e.preventDefault(); e.returnValue = ''; } });
 
-  /** Danh sách kênh còn dòng thiếu cấu hình trong 1 tháng: [{chan, n}] */
-  function ckMissingByChan_(month){
+  /** Chạy fn với cấu hình của đúng tháng (mốc và rank khác nhau theo tháng). Chưa có thì tải về rồi gọi sau. */
+  function ckWithCfg_(month, fn, noLoad){
+    var cur = state.payCfg, c = cur && cur.month===month ? cur : (state.cfgBy||{})[month];
+    if(c){ state.payCfg = c; try { return fn(); } finally { state.payCfg = cur; } }
+    if(noLoad) return null;
+    google.script.run.withSuccessHandler(function(res){ if(res && res.success){ (state.cfgBy = state.cfgBy||{})[month] = res; ckWithCfg_(month, fn, true); } }).withFailureHandler(function(){}).getPayrollConfig(AUTH.token, month);
+    return null;
+  }
+  /** Danh sách kênh còn dòng thiếu cấu hình trong 1 tháng: [{chan, n}]; chan '*' = người tính gộp chưa có mốc gộp. */
+  function ckMissingByChan_(){
     if(!state.payCfg) return [];
-    return ckChans_().map(function(c){ return { chan:c, n:ckRows_(c, month).filter(function(r){ return r.miss.length; }).length }; }).filter(function(x){ return x.n; }).sort(function(a,b){ return b.n-a.n; });
+    var month = state.payCfg.month, out = ckChans_().map(function(c){ return { chan:c, n:ckRows_(c, month).filter(function(r){ return r.miss.length; }).length }; });
+    if(ckOwner_()) out.push({ chan:'*', n:ckRows_('*', month).filter(function(r){ return r.miss.length && ckNvSaved_(r.name).gop; }).length });
+    return out.filter(function(x){ return x.n; }).sort(function(a,b){ return b.n-a.n; });
   }
   /** Nhắc ngay trên màn Kết quả khi còn người live mà thiếu mốc/đơn giá. */
   function renderCkWarn(){
     var el = $('payCfgWarn'); if(!el) return;
-    var month = $('payMonth') ? $('payMonth').value : '', list = (PERM.salaryEditable && !state.payLocked && month) ? ckMissingByChan_(month) : [];
-    el.style.display = list.length ? '' : 'none'; if(!list.length){ el.innerHTML = ''; return; }
-    var total = list.reduce(function(s,x){ return s+x.n; }, 0);
-    el.innerHTML = '<span><b>'+total+' dòng nhân viên đang live nhưng thiếu mốc thưởng hoặc đơn giá.</b> Lương thưởng của họ đang bị tính thiếu. '+list.map(function(x){ return esc(x.chan)+' '+x.n; }).join(' · ')+'</span><button type="button" class="btn-mini" id="payCfgGo">Bổ sung</button>';
-    $('payCfgGo').onclick = function(){ CK.month = month; CK.chan = list[0].chan; CK.q = ''; setPayView('config'); };
-  }
-  /** Các phần trong Cấu hình: theo kênh / công thức chung / ngày lễ (2 phần sau chỉ Owner). */
-  function setCkPane(p){
-    ['kenh','chung','le'].forEach(function(x){ if($('ckPane-'+x)) $('ckPane-'+x).style.display = x===p ? '' : 'none'; });
-    Array.prototype.forEach.call(document.querySelectorAll('.ck-tab'), function(b){ b.classList.toggle('active', b.getAttribute('data-pane')===p); });
+    var month = $('payMonth') ? $('payMonth').value : '';
+    if(!PERM.salaryEditable || state.payLocked || !month){ el.style.display = 'none'; el.innerHTML = ''; return; }
+    ckWithCfg_(month, function(){
+      if($('payMonth').value !== month || state.payLocked) return;
+      var list = ckMissingByChan_(); el.style.display = list.length ? '' : 'none'; if(!list.length){ el.innerHTML = ''; return; }
+      var total = list.reduce(function(s,x){ return s+x.n; }, 0);
+      el.innerHTML = '<span><b>'+total+' dòng nhân viên đang live nhưng thiếu mốc thưởng hoặc đơn giá.</b> Lương thưởng của họ đang bị tính thiếu. '+list.map(function(x){ return (x.chan==='*'?'Gộp kênh':esc(x.chan))+' '+x.n; }).join(' · ')+'</span><button type="button" class="btn-mini" id="payCfgGo">Bổ sung</button>';
+      $('payCfgGo').onclick = function(){
+        if(ckDirtyRows_() && ckMonth_()!==month){ toast('Đang có thay đổi chưa lưu ở tháng '+ckMonthVN_(ckMonth_())+'. Lưu hoặc bỏ trước.', true); setPayView('config'); return; }
+        CK.month = month; CK.q = ''; if(list[0].chan==='*'){ CK.pane = 'nv'; CK.nvF = 'gop'; } else { CK.pane = 'kenh'; CK.chan = list[0].chan; } setPayView('config');
+      };
+    });
   }
 
   // FIX 6 (bonus): Thêm ô "Tỷ lệ hoàn huỷ mặc định (%)" để Owner đặt fallback
@@ -2855,13 +3136,15 @@
         + '<div class="ck-kpi-h"><span>Tiêu chí</span><span>Đạt 100% mốc thì được</span><span>Tối đa được</span></div>'
         + '<div><span>GMV/h</span>'+n('heso_gmvh','Hệ số GMV/h')+n('tran_gmvh','Trần hệ số GMV/h')+'</div>'
         + '<div><span>NMV tháng</span>'+n('heso_nmv','Hệ số NMV')+n('tran_nmv','Trần hệ số NMV')+'</div>'
-        + '<div><span>Điểm phòng live</span>'+n('heso_diem','Hệ số điểm')+n('tran_diem','Trần hệ số điểm')+'</div></div>'
+        + '<div><span>Điểm phòng live</span>'+n('heso_diem','Hệ số điểm')+n('tran_diem','Trần hệ số điểm')+'</div>'
+        + '<div><span>Giờ live thực tế</span>'+n('heso_gio','Hệ số giờ live')+n('tran_gio','Trần hệ số giờ live')+'</div></div>'
+      + '<p class="hint" style="margin:8px 0 0;">Giờ live thực tế so với giờ mục tiêu của rank hoặc của nhân sự. Để 0 là chưa tính vào thưởng.</p>'
       + '<h3 class="ck-h3">3. Quy đổi</h3><div class="cfg-chung-grid">'
         + f('moc_diem','Mốc điểm phòng live (điểm)',0.1) + f('vat','VAT, GMV chia cho (VD 1.08)',0.01)
         + f('hoan_huy','Tỷ lệ hoàn huỷ khi tháng chưa nhập riêng (%)',0.1) + '</div>'
       + '<button class="btn" id="cfgChungSave" style="width:auto;padding:11px 22px;">Lưu công thức chung</button>';
     if($('cfgChungSave')) $('cfgChungSave').onclick = function(){
-      var keys=['pct_host','pct_tro','heso_gmvh','tran_gmvh','heso_nmv','tran_nmv','heso_diem','tran_diem','moc_diem','vat','hoan_huy'];
+      var keys=['pct_host','pct_tro','heso_gmvh','tran_gmvh','heso_nmv','tran_nmv','heso_diem','tran_diem','heso_gio','tran_gio','moc_diem','vat','hoan_huy'];
       var obj={}; keys.forEach(function(k){ obj[k]=Number($('cfg_'+k).value)||0; });
       confirmDialog('Lưu công thức chung?\nLương của mọi kênh, mọi nhân viên ở các tháng chưa chốt sẽ được tính lại.', function(){
       google.script.run.withSuccessHandler(function(res){
@@ -3680,7 +3963,7 @@
   }
 
   /* ===================== CHECK-IN / CHECK-OUT + ẢNH ===================== */
-  var ciPhoto = null, coPhoto = null;
+  var ciPhoto = null, coPhoto = null, swPhoto = null, swOn = false;
 
   // Nén ảnh trên máy trước khi gửi (giảm dung lượng Drive).
   function compressPhoto(file, cb){
@@ -3797,7 +4080,9 @@
       $('checkTitle').textContent = 'Đang trong ca';
       $('checkHint').textContent = 'Bạn đã check-in. Khi kết thúc, nhập GMV cuối ca và chụp ảnh để check-out.';
       $('ci_openInfo').innerHTML = 'Bắt đầu lúc <b>'+esc(open.start)+'</b> · Kênh <b>'+esc(open.channel)+'</b> · Vị trí <b>'+esc(open.position)+'</b><br>GMV đầu ca: <b>'+fmtVND(open.gmvStart)+'đ</b>';
+      if($('checkOutForm').getAttribute('data-id') !== open.id) resetSwitch_();
       $('checkOutForm').setAttribute('data-id', open.id);
+      renderSwitch_(open);
     } else {
       $('checkInForm').style.display = '';
       $('checkOutForm').style.display = 'none';
@@ -3868,7 +4153,60 @@
       .checkIn(AUTH.token, rec, ciPhoto);
   }
 
+  /* ----- Chuyển kênh / vị trí không cần check-out: ca cũ kết thúc và ca mới bắt đầu ở cùng 1 mốc giờ ----- */
+  function resetSwitch_(){
+    swOn = false; swPhoto = null; coPhoto = null;
+    ['sw_gmv','sw_photo','co_gmv','co_photo'].forEach(function(id){ $(id).value = ''; });
+    ['sw_preview','co_preview'].forEach(function(id){ $(id).style.display = 'none'; });
+    ['sw_photoBtn','co_photoBtn'].forEach(function(id){ $(id).textContent = '📷 Chụp ảnh'; });
+    $('sw_channel').value = ''; $('sw_position').value = '';
+  }
+  function renderSwitch_(open){
+    open = open || myOpenShift(); if(!open) return;
+    var sel = $('sw_channel'), cur = sel.value;
+    sel.innerHTML = '<option value="">— Chọn kênh —</option>'+(state.channels||[]).map(function(c){ return '<option value="'+esc(c)+'">'+esc(c)+(c===open.channel?' (kênh đang làm)':'')+'</option>'; }).join('');
+    sel.value = cur; if(!$('sw_position').value) $('sw_position').value = open.position;
+    var same = swOn && sel.value === open.channel;
+    $('swBox').style.display = swOn ? '' : 'none';
+    $('sw_new').style.display = same ? 'none' : '';
+    $('sw_same').style.display = same ? '' : 'none';
+    $('co_gmvLbl').textContent = swOn ? 'GMV cuối của kênh '+open.channel : 'GMV cuối ca';
+    $('co_photoLbl').textContent = swOn ? 'Ảnh GMV cuối của kênh '+open.channel+' (bắt buộc)' : 'Ảnh cuối ca (bắt buộc)';
+    $('checkOutBtn').lastElementChild.textContent = swOn ? 'Chuyển kênh, làm tiếp' : 'Check-out (kết thúc ca)';
+    $('swToggle').textContent = swOn ? 'Quay lại check-out' : '🔁 Chuyển kênh / vị trí (không cần check-out)';
+    $('checkTitle').textContent = swOn ? 'Chuyển kênh / vị trí' : 'Đang trong ca';
+    $('checkHint').textContent = swOn ? 'Giờ của kênh cũ và kênh mới nối liền nhau nên không bị mất giờ làm.' : 'Bạn đã check-in. Khi kết thúc, nhập GMV cuối ca và chụp ảnh để check-out.';
+  }
+  function doSwitch(confirmGmv){
+    var open = myOpenShift(); if(!open) return;
+    var rec = { channel:$('sw_channel').value, position:$('sw_position').value, gmvEnd:parseVND($('co_gmv').value), gmvStart:parseVND($('sw_gmv').value) }, same = rec.channel === open.channel;
+    if(confirmGmv === true) rec.confirmGmv = true;
+    if(!$('co_gmv').value.trim()){ toast('Nhập GMV cuối của kênh '+open.channel+'.', true); return; }
+    if(!coPhoto){ toast('Chụp ảnh GMV cuối của kênh '+open.channel+'.', true); return; }
+    if(!rec.channel){ toast('Chọn kênh mới.', true); return; }
+    if(same && rec.position === open.position){ toast('Kênh và vị trí mới đang giống ca hiện tại.', true); return; }
+    if(!same && !$('sw_gmv').value.trim()){ toast('Nhập GMV đầu của kênh '+rec.channel+' (chưa có thì nhập 0).', true); return; }
+    if(!same && !swPhoto){ toast('Chụp ảnh GMV đầu của kênh '+rec.channel+'.', true); return; }
+    setCheckLoading('checkOutBtn', true);
+    google.script.run
+      .withSuccessHandler(function(res){
+        setCheckLoading('checkOutBtn', false);
+        if(authGate(res)) return;
+        if(res && res.needConfirm){
+          if(window.confirm('⚠ ' + res.warn + '\n\nBấm OK nếu số bạn nhập ĐÚNG và muốn lưu.\nBấm Hủy để kiểm tra lại số đồng hồ.')) doSwitch(true);
+          return;
+        }
+        if(!res || !res.success){ toast((res && res.error) || 'Chuyển kênh thất bại.', true); return; }
+        if(res.channels) AUTH.channels = res.channels;
+        toast('Đã chuyển sang '+rec.channel+' từ '+res.at+'. Làm tiếp nhé!');
+        resetSwitch_(); loadShifts();
+      })
+      .withFailureHandler(function(e){ setCheckLoading('checkOutBtn', false); onFailure(e); })
+      .switchChannel(AUTH.token, open.id, rec, coPhoto, same ? '' : swPhoto);
+  }
+
   function doCheckOut(confirmGmv){
+    if(swOn){ doSwitch(); return; }
     if(!coPhoto){ toast('Vui lòng chụp ảnh cuối ca.', true); return; }
     var id = $('checkOutForm').getAttribute('data-id');
     var gmvEnd = parseVND($('co_gmv').value);
@@ -4033,6 +4371,16 @@
           if(d){ $('co_preview').src = d; $('co_preview').style.display = ''; $('co_photoBtn').textContent = '📷 Chụp lại'; }
         });
       });
+      $('sw_photoBtn').addEventListener('click', function(){ $('sw_photo').click(); });
+      $('sw_photo').addEventListener('change', function(e){
+        compressPhoto(e.target.files[0], function(d){
+          swPhoto = d;
+          if(d){ $('sw_preview').src = d; $('sw_preview').style.display = ''; $('sw_photoBtn').textContent = '📷 Chụp lại'; }
+        });
+      });
+      $('swToggle').addEventListener('click', function(){ swOn = !swOn; renderSwitch_(); });
+      $('sw_channel').addEventListener('change', function(){ renderSwitch_(); });
+      $('sw_gmv').addEventListener('blur', function(e){ if(e.target.value) e.target.value = fmtVND(parseVND(e.target.value)); });
       $('checkInBtn').addEventListener('click', doCheckIn);
       $('checkOutBtn').addEventListener('click', doCheckOut);
       $('ci_gmv').addEventListener('blur', function(e){ if(e.target.value) e.target.value = fmtVND(parseVND(e.target.value)); });

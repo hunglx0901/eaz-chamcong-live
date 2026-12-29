@@ -535,18 +535,36 @@
         <div id="checkOutForm" style="display:none;">
           <div class="open-info" id="ci_openInfo"></div>
           <div class="field">
-            <label>GMV cuối ca</label>
+            <label id="co_gmvLbl" for="co_gmv">GMV cuối ca</label>
             <input type="text" id="co_gmv" inputmode="numeric" placeholder="VD: 17.500.000">
           </div>
           <div class="field">
-            <label>Ảnh cuối ca (bắt buộc)</label>
+            <label id="co_photoLbl">Ảnh cuối ca (bắt buộc)</label>
             <div class="photo-pick">
               <input type="file" accept="image/*" capture="environment" id="co_photo" hidden>
               <button type="button" class="btn-ghost" id="co_photoBtn">📷 Chụp ảnh</button>
               <img id="co_preview" class="photo-preview" style="display:none;">
             </div>
           </div>
+          <div id="swBox" class="sw-box" style="display:none;">
+            <div class="row2">
+              <div class="field"><label for="sw_channel">Kênh mới</label><select id="sw_channel"></select></div>
+              <div class="field"><label for="sw_position">Vị trí mới</label>
+                <select id="sw_position"><option value="Host Live">Host Live</option><option value="LA">Livestream Assistant (LA)</option></select></div>
+            </div>
+            <div id="sw_new">
+              <div class="field"><label for="sw_gmv">GMV đầu của kênh mới</label><input type="text" id="sw_gmv" inputmode="numeric" placeholder="VD: 5.000.000 (chưa có thì nhập 0)"></div>
+              <div class="field"><label>Ảnh GMV đầu của kênh mới (bắt buộc)</label>
+                <div class="photo-pick">
+                  <input type="file" accept="image/*" capture="environment" id="sw_photo" hidden>
+                  <button type="button" class="btn-ghost" id="sw_photoBtn">📷 Chụp ảnh</button>
+                  <img id="sw_preview" class="photo-preview" style="display:none;">
+                </div></div>
+            </div>
+            <p class="hint" id="sw_same" style="display:none;">Cùng kênh, chỉ đổi vị trí: dùng luôn GMV và ảnh ở trên.</p>
+          </div>
           <button class="btn" id="checkOutBtn"><span class="spinner"></span><span>Check-out (kết thúc ca)</span></button>
+          <button type="button" class="btn-ghost sw-toggle" id="swToggle">🔁 Chuyển kênh / vị trí (không cần check-out)</button>
         </div>
       </div>
 
@@ -804,16 +822,22 @@
       <div id="payView-config" style="display:none;">
         <div class="pay-subnav ck-nav" id="ckNav">
           <button class="ck-tab active" data-pane="kenh">Mốc &amp; đơn giá theo kênh</button>
+          <button class="ck-tab" data-pane="nv">Gộp kênh &amp; giờ đặc biệt</button>
+          <button class="ck-tab" data-pane="rank">Bộ rank</button>
           <button class="ck-tab" data-pane="chung">Công thức chung</button>
           <button class="ck-tab" data-pane="le">Ngày lễ</button>
         </div>
+        <div class="ck-apply" id="ckApply"></div>
         <div id="ckPane-kenh"><div class="card" id="cfgKenh"></div></div>
+        <div id="ckPane-nv" style="display:none;"><div class="card" id="cfgNv"></div></div>
+        <div id="ckPane-rank" style="display:none;"><div class="card" id="cfgRank"></div></div>
         <div id="ckPane-chung" style="display:none;">
           <div class="card" id="cfgChungCard"><div class="card-head"><h2>Công thức chung</h2></div>
             <p class="hint" style="margin:0 0 14px;">Áp dụng cho <b>mọi kênh, mọi nhân viên</b> ở các tháng chưa chốt lương. Ít khi cần sửa.</p>
             <div id="cfgChung"></div></div>
         </div>
         <div id="ckPane-le" style="display:none;"></div>
+        <div class="ck-save" id="ckSave" style="display:none"></div>
       </div>
     </section>
 
