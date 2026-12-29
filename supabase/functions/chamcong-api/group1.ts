@@ -386,9 +386,11 @@ export async function checkIn(token: string, rec: any, photoB64: string) {
     } catch { /* lỗi kiểm tra không được chặn chấm công */ }
   }
   const photo = await savePhoto(photoB64, "in");
-  const id = crypto.randomUUID(), gs = num(rec.gmvStart), inTime = roundInTime(timeStr());
+  const id = crypto.randomUUID(), gs = num(rec.gmvStart), now = timeStr(), inTime = roundInTime(now);
+  // Check-in 23:46–23:59 làm tròn thành 00:00 thì ca thuộc NGÀY HÔM SAU
+  const ngayCa = inTime === "00:00" && now > "12:00" ? new Date(Date.parse(todayStr() + "T00:00:00Z") + 864e5).toISOString().slice(0, 10) : todayStr();
   await sql`insert into chamcong.ca_live(id,ngay,ten,vi_tri,kenh,bat_dau,ket_thuc,gio_live,gmv,ghi_chu,tao_luc,gmv_dau,gmv_cuoi,anh_dau,anh_cuoi)
-    values(${id},${todayStr()},${String(rec.name).trim()},${rec.position},${rec.channel},${inTime},'',0,0,${String(rec.note || "").trim()},${nowString()},${gs},0,${photo},'')`;
+    values(${id},${ngayCa},${String(rec.name).trim()},${rec.position},${rec.channel},${inTime},'',0,0,${String(rec.note || "").trim()},${nowString()},${gs},0,${photo},'')`;
   await ensureStaff(rec.name);
   const newChans = await addMyChannel(auth, String(rec.channel));
   try {
@@ -418,6 +420,7 @@ export async function checkOut(token: string, shiftId: string, gmvEnd: number, p
     } catch { /* lỗi kiểm tra không được chặn chấm công */ }
   }
   let end = roundOutTime(timeStr()); if (start === end) end = timeStr();
+  if (s.ngay && new Date(s.ngay).toISOString().slice(0, 10) > todayStr()) end = start; // vào sát nửa đêm rồi ra ngay trước 0h: 0 giờ
   const photo = await savePhoto(photoB64, "out");
   await sql`update chamcong.ca_live set ket_thuc=${end}, gio_live=${computeHours(start, end)}, gmv=${ge - gs}, gmv_cuoi=${ge}, anh_cuoi=${photo} where id=${shiftId}`;
   try { await sendTelegram(`🏁 <b>CHECK-OUT</b>\n👤 ${esc(s.ten)}\n📺 ${esc(s.kenh)}\n🕐 ${esc(start)} – ${esc(end)}\n💰 GMV ca: ${fmtVnd(ge - gs)}đ`); } catch { /* bỏ qua */ }

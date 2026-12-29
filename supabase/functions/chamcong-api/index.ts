@@ -2,6 +2,7 @@ import * as g1 from "./group1.ts";
 import * as g2 from "./group2.ts";
 import * as g3 from "./group3.ts";
 import * as g4 from "./xlsx.ts";
+import * as g5 from "./group5.ts";
 
 const CORS = {
   "access-control-allow-origin": "*",
@@ -14,9 +15,10 @@ const PUBLIC = ["login","whoami","changeMyPassword","listUsers","createUser","up
   "submitEditRequest","listRequests","approveRequest","rejectRequest","previewImport","importShifts",
   "getPayrollConfig","saveLuongGio","deleteLuongGio","saveThuongMoc","saveNvThuong","saveRank","deleteRank","saveGioDacBiet","deleteGioDacBiet","saveThuongChung","saveHoanHuy","saveDiem","saveMonthUpdate","getMonthLockStatus",
   "chotLuongThang","moChotLuongThang","listLuongCungStaff","addLuongCungStaff","updateLuongCungStaff","deleteLuongCungStaff","getLuongCungByMonth","saveLuongCungBatch",
-  "computePayroll","computePayrollWithPrev","getProbationByMonth","saveProbationBatch","getHolidays","saveHolidays","mergeStaff","updateStaffCode","exportPayrollXlsx"];
+  "computePayroll","computePayrollWithPrev","getProbationByMonth","saveProbationBatch","getHolidays","saveHolidays","mergeStaff","updateStaffCode","exportPayrollXlsx",
+  "getLiveSessions","saveLiveSessions"];
 const FN: Record<string, (...a: any[]) => Promise<unknown>> = {};
-PUBLIC.forEach((n) => { const f = (g1 as any)[n] || (g2 as any)[n] || (g3 as any)[n] || (g4 as any)[n]; if (f) FN[n] = f; });
+PUBLIC.forEach((n) => { const f = (g1 as any)[n] || (g2 as any)[n] || (g3 as any)[n] || (g4 as any)[n] || (g5 as any)[n]; if (f) FN[n] = f; });
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
