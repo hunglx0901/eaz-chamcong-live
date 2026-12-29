@@ -756,6 +756,13 @@
       </div>
       <div class="summary" id="alSummary"></div>
       <div class="card" style="margin-top:20px;">
+        <div class="card-head"><h2 id="alTkTitle">🔎 Đối chiếu với số TikTok</h2></div>
+        <p class="hint"><span id="alTkApi">Gooby Vietnam lấy số tự động từ API.</span> Các kênh còn lại: trước khi chốt tháng, tải file lịch sử live của TikTok (Creator-Live-Performance) cho từng kênh, chọn trọn tháng. <span id="alTkMode"></span></p>
+        <input type="file" id="alTkFile" accept=".xlsx,.xls,.csv" style="display:none">
+        <div id="alTk"></div>
+        <div id="alTkList"></div>
+      </div>
+      <div class="card" style="margin-top:20px;">
         <div class="card-head"><h2>⏱ Ca live dài hơn 6 tiếng</h2></div>
         <p class="hint">Gồm cả ca đang live nhưng chưa check-out mà đã quá 6 tiếng (thường là quên check-out).</p>
         <div id="alLong"></div>
@@ -1106,6 +1113,7 @@
   <div id="overlay"><div class="ld"></div></div>
 
   <script src="assets/shim.js"></script>
+  <script src="assets/doichieu.js"></script>
   <script src="assets/app.js"></script>
 </body>
 </html>
