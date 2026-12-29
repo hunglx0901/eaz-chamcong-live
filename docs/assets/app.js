@@ -2597,6 +2597,19 @@
     (ckCfg_().moc||[]).forEach(function(m){ if(ckL_(m.channel)===lc && ckHasGoal_(m)) push({ name:m.name, role:m.role, hours:0, gmv:0, shifts:0 }); });
     return rows.sort(function(a,b){ return (b.added?1:0)-(a.added?1:0) || b.hours-a.hours || a.name.localeCompare(b.name,'vi'); });
   }
+  /** Gom các vị trí của cùng 1 người ở cùng 1 kênh thành 1 cụm liền nhau (Host trước, Trợ live sau). byName: cụm của cùng 1 người đứng cạnh nhau. */
+  function ckGroups_(rows, byName){
+    var map = {}, list = [], total = {};
+    rows.forEach(function(r){
+      var k = ckL_(r.name)+'|'+r.chan, g = map[k]; if(!g){ g = map[k] = { name:r.name, rows:[], hours:0, shifts:0, miss:0, added:false }; list.push(g); }
+      g.rows.push(r); g.hours += r.hours; g.shifts += r.shifts; g.miss += r.miss.length ? 1 : 0; g.added = g.added || !!r.added;
+      total[ckL_(r.name)] = (total[ckL_(r.name)]||0) + r.hours;
+    });
+    list.forEach(function(g){ g.rows.sort(function(x,y){ return x.role===y.role ? 0 : x.role==='Host' ? -1 : 1; }); g.rows.forEach(function(r,i){ r.sub = i>0; }); });
+    return list.sort(function(x,y){
+      return (y.added?1:0)-(x.added?1:0) || (byName ? total[ckL_(y.name)]-total[ckL_(x.name)] || x.name.localeCompare(y.name,'vi') : 0) || y.hours-x.hours || x.name.localeCompare(y.name,'vi');
+    });
+  }
   /** Cặp mốc nhập tay được nhiều người cùng kênh + vai trò dùng nhất. */
   function ckSuggest_(chan, role){
     var cnt = {}, total = 0, best = null;
@@ -2652,13 +2665,13 @@
       var by = goal.rank && f!=='rate', v = by ? goal[f] : ckVal_(r,f), d = !by && !!CK.draft[ckKey_(r,f)], need = !v && !by && ((f==='rate' && r.hours>0) || ((f==='g'||f==='n') && r.miss.length && ckHasMoc_(r.chan)));
       return '<input type="text" inputmode="numeric" class="numfmt ck-in'+(d?' ck-dirty':'')+(need?' ck-need':'')+(by?' ck-byrank':'')+'" data-f="'+f+'"'+(by?' disabled title="Theo rank '+esc(goal.rank.name)+'"':'')+' aria-label="'+lbl+' của '+esc(r.name)+'" value="'+(v?fmtThousand(Math.round(v)):'')+'" placeholder="'+ph+'">';
     }
-    var who = '<div class="ck-who"><div>'+(all?'<b>Mốc '+ckRoleName_(r.role)+' (gộp)</b>':'<b>'+esc(r.name)+'</b>')+' <span class="pill '+(r.role==='Host'?'host':'la')+'">'+ckRoleName_(r.role)+'</span></div>'
-      + '<div class="ck-sub">'+(showChan?'<b>'+esc(r.chan)+'</b> · ':'')+(r.hours>0 ? r.shifts+' ca · '+ckNum_(r.hours)+' giờ' : (r.shifts?r.shifts+' ca · 0 giờ':'chưa live tháng này'))+(code?' · '+esc(code):'')+'</div>'
+    var who = '<div class="ck-who"><div>'+(r.sub?'':all?'<b>Mốc '+ckRoleName_(r.role)+' (gộp)</b>':'<b>'+esc(r.name)+'</b>')+' <span class="pill '+(r.role==='Host'?'host':'la')+'">'+ckRoleName_(r.role)+'</span></div>'
+      + '<div class="ck-sub">'+(showChan && !r.sub?'<b>'+esc(r.chan)+'</b> · ':'')+(r.hours>0 ? r.shifts+' ca · '+ckNum_(r.hours)+' giờ' : (r.shifts?r.shifts+' ca · 0 giờ':'chưa live tháng này'))+(code && !r.sub?' · <span class="ck-code">'+esc(code)+'</span>':'')+'</div>'
       + '<div class="ck-missbox">'+ckMissHTML_(r)+'</div></div>';
     var rateCell = all ? '<div class="ck-cell ck-norate"></div>' : '<div class="ck-cell" data-l="Đơn giá giờ">'+inp('rate','Chưa có','Đơn giá giờ')
         + '<button type="button" class="ck-scope" title="'+(rate.scope?'Giá này chỉ dùng cho kênh '+esc(r.chan)+'. Bấm để quay về giá chung.':'Giá này dùng cho mọi kênh của nhân viên. Bấm nếu muốn đặt giá riêng cho kênh này.')+'">'+(rate.scope?'Riêng kênh này':'Chung mọi kênh')+'</button></div>';
-    var head = '<div class="ck-row'+(all?' ck-allrow':'')+'" data-i="'+i+'">'
-      + (all ? '<span></span>' : '<label class="ck-chk"><input type="checkbox" class="ck-sel"'+(CK.sel[ckSelKey_(r)]?' checked':'')+' aria-label="Chọn '+esc(r.name)+'"></label>') + who + rateCell;
+    var head = '<div class="ck-row'+(all?' ck-allrow':'')+(r.sub?' ck-subrow':'')+'" data-i="'+i+'">'
+      + (all ? '<span></span>' : '<label class="ck-chk"><input type="checkbox" class="ck-sel"'+(CK.sel[ckSelKey_(r)]?' checked':'')+' aria-label="Chọn '+esc(r.name)+' '+ckRoleName_(r.role)+'"></label>') + who + rateCell;
     if(gop) return head + '<div class="ck-gopnote">Thưởng tính <b>gộp mọi kênh</b>, không dùng mốc riêng của kênh này. <button type="button" class="ck-scope ck-togop">Xem mốc gộp</button></div></div>';
     var rid = ckVal_(r,'rank'), rd = !!CK.draft[ckKey_(r,'rank')];
     return head
@@ -2749,11 +2762,12 @@
     if(!CK.chan){ el.innerHTML = '<div class="cfg-empty">Tài khoản của bạn chưa được gán kênh nào.</div>'; return; }
 
     var q = ckL_(CK.q), rows = [];
-    if(q) main.forEach(function(c){ rows = rows.concat(info[c].rows.filter(function(r){ return ckL_(r.name).indexOf(q)>=0; })); });
-    else rows = info[CK.chan].rows;
-    CK.rows = rows;
-    var need = [], ok = [], idle = [];
-    rows.forEach(function(r,i){ var h = ckRowHTML_(r,i,!!q); if(r.miss.length || r.added) need.push(h); else if(r.shifts>0) ok.push(h); else idle.push(h); });
+    var need = [], ok = [], idle = [], needN = 0, ppl = { ok:{}, idle:{} };
+    CK.rows = rows = [];
+    ckGroups_(q ? main.reduce(function(s,c){ return s.concat(info[c].rows.filter(function(r){ return ckL_(r.name).indexOf(q)>=0; })); }, []) : info[CK.chan].rows, !!q).forEach(function(g){
+      var h = '<div class="ck-grp">'+g.rows.map(function(r){ rows.push(r); return ckRowHTML_(r, rows.length-1, !!q); }).join('')+'</div>';
+      if(g.miss || g.added){ need.push(h); needN += g.miss; } else if(g.shifts>0){ ok.push(h); ppl.ok[ckL_(g.name)] = 1; } else { idle.push(h); ppl.idle[ckL_(g.name)] = 1; }
+    });
 
     var canFill = function(r){ var g = ckGoal_(r); return r.hours>0 && !ckNv_(r.name).gop && !g.rank && !(g.g>0 && g.n>0) && !!ckSuggest_(r.chan,r.role); };
     var fillable = q ? [] : rows.filter(canFill);
@@ -2772,9 +2786,9 @@
       + (fillable.length ? '<div class="ck-info ck-warn"><span><b>'+fillable.length+' dòng chưa có đủ mốc.</b> Chọn rank, nhập tay, hoặc dùng mốc phổ biến nhất ở kênh (GMV/h / NMV): '+sug+'</span><button type="button" class="btn-mini" id="ckFill">Điền mốc này cho '+fillable.length+' dòng</button></div>' : '')
       + '<div class="ck-bulk" id="ckBulk" style="display:none"></div>'
       + '<div class="ck-scroll"><div class="ck-row ck-head"><label class="ck-chk"><input type="checkbox" id="ckAll" aria-label="Chọn tất cả"></label><span>Nhân viên</span>'+CK_HEAD+'</div>'
-        + (need.length?'<div class="ck-sec ck-sec-bad">Cần bổ sung ('+need.length+')</div>'+need.join(''):'')
-        + (ok.length?'<div class="ck-sec">'+(info[CK.chan].moc||q?'Đã đủ':'Đang live')+' ('+ok.length+')</div>'+ok.join(''):'')
-        + (idle.length?'<button type="button" class="ck-sec ck-idle" id="ckIdle">'+(CK.idle||q?'▾':'▸')+' Đã có mốc, tháng này không live ('+idle.length+')</button>'+(CK.idle||q?idle.join(''):''):'')
+        + (need.length?'<div class="ck-sec ck-sec-bad">Cần bổ sung'+(needN?' ('+needN+' dòng thiếu)':'')+'</div>'+need.join(''):'')
+        + (ok.length?'<div class="ck-sec">'+(info[CK.chan].moc||q?'Đã đủ':'Đang live')+' ('+Object.keys(ppl.ok).length+' người)</div>'+ok.join(''):'')
+        + (idle.length?'<button type="button" class="ck-sec ck-idle" id="ckIdle">'+(CK.idle||q?'▾':'▸')+' Đã có mốc, tháng này không live ('+Object.keys(ppl.idle).length+' người)</button>'+(CK.idle||q?idle.join(''):''):'')
         + (!rows.length?'<div class="cfg-empty" style="padding:18px 10px;">'+(q?'Không tìm thấy nhân viên này.':'Chưa có ai live ở kênh này trong tháng. Thêm người ở dưới để đặt mốc trước.')+'</div>':'')
       + '</div>'
       + (q?'':'<div class="ck-add"><span>Người mới, chưa có ca ở <b>'+esc(CK.chan)+'</b>:</span><input list="ckNames" id="ckAddName" placeholder="Tên nhân viên" aria-label="Tên nhân viên"><datalist id="ckNames">'+ckStaff_().map(function(n){ return '<option value="'+esc(n)+'">'; }).join('')+'</datalist>'

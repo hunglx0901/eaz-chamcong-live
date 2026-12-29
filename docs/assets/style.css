@@ -639,3 +639,9 @@ body.ck-has-draft #toasts { bottom:96px; }
 .ck-rbtn .btn-mini:hover, .ck-slot .btn-mini:hover { background:#5d33ba; }
 @media (max-width:760px){ .cfg-filterbar select { flex:1 1 45%; min-width:0; } }
 .ck-slots div { max-width:none; }
+/* 1 nhân sự nhiều vị trí ở cùng kênh: gom thành 1 cụm */
+.ck-grp { border-bottom:1px solid var(--line); }
+.ck-grp .ck-row { border-bottom:none; }
+.ck-grp .ck-subrow { padding-top:2px; }
+.ck-subrow .ck-who { margin-left:4px; padding-left:12px; border-left:2px solid #d9ccf8; }
+.ck-code { white-space:nowrap; }
