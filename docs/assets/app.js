@@ -201,7 +201,7 @@
     if(!start || !end) return 0;
     var a = start.split(':').map(Number), b = end.split(':').map(Number);
     var diff = (b[0]*60+b[1]) - (a[0]*60+a[1]);
-    if(diff <= 0) diff += 1440;
+    if(diff < 0) diff += 1440; // giờ ra = giờ vào => 0 giờ, giống cách tính lương
     return diff/60;
   }
   function fmtDur(h){
@@ -477,12 +477,12 @@
    *  chứ không chỉ riêng trường bị thay đổi. Dùng data q.shift (join sẵn từ backend listRequests). */
   function reqShiftCtxHTML(q){
     var s = q.shift;
-    if(!s) return '';
+    if(!s) return q.status==='cho_duyet' ? '<div class="req-del-hint">Ca #'+shiftCode(q.shiftId)+' không còn trong hệ thống. Bấm Từ chối để đóng yêu cầu này.</div>' : '';
     var noteRow = s.note
       ? '<div class="req-shift-ctx-note"><span class="k">Ghi chú hiện tại</span><span class="v">'+esc(s.note)+'</span></div>'
       : '';
     return '<div class="req-shift-ctx">'
-      + '<div class="req-shift-ctx-title">Thông tin ca hiện tại</div>'
+      + '<div class="req-shift-ctx-title">Thông tin ca hiện tại '+codeTag(q.shiftId)+'</div>'
       + '<div class="req-shift-ctx-grid">'
         + '<div><span class="k">Ngày</span><span class="v">'+esc(fmtDate(s.date))+'</span></div>'
         + '<div><span class="k">Vị trí</span><span class="v">'+esc(s.position)+'</span></div>'
@@ -513,7 +513,9 @@
     if(toolbar) toolbar.style.display = approvable.length > 1 ? '' : 'none';
     $('reqApproveList').innerHTML = pend.map(function(q){
       var actions = q.canApprove
-        ? '<div class="req-acts">'
+        ? (q.shift && wantsDelete_(q) ? '<div class="req-del-hint"><b>Nhân viên xin xoá ca.</b> Bấm Duyệt chỉ lưu ghi chú, ca vẫn còn. Muốn xoá thì bấm Xoá ca.</div>' : '')
+          + '<div class="req-acts">'
+            + (q.shift && PERM.canDel && wantsDelete_(q) ? '<button class="btn-reqdel" data-reqdel="'+esc(q.shiftId)+'">🗑 Xoá ca</button>' : '')
             + '<button class="btn-approve" data-approve="'+q.id+'">✓ Duyệt</button>'
             + '<button class="btn-reject" data-reject="'+q.id+'">✕ Từ chối</button>'
           + '</div>'
@@ -537,6 +539,7 @@
     }).join('');
     Array.prototype.forEach.call($('reqApproveList').querySelectorAll('[data-approve]'), function(b){ b.onclick=function(){ approveReq(b.getAttribute('data-approve')); }; });
     Array.prototype.forEach.call($('reqApproveList').querySelectorAll('[data-reject]'),  function(b){ b.onclick=function(){ rejectReq(b.getAttribute('data-reject')); }; });
+    Array.prototype.forEach.call($('reqApproveList').querySelectorAll('[data-reqdel]'),  function(b){ b.onclick=function(){ removeShift(b.getAttribute('data-reqdel')); }; });
     bindReqBulkEvents();
   }
 
@@ -562,7 +565,8 @@
     if(btn) btn.onclick = function(){
       var ids = getCbs().filter(function(c){ return c.checked; }).map(function(c){ return c.value; });
       if(!ids.length) return;
-      confirmDialog('Duyệt '+ids.length+' yêu cầu đã chọn? Dữ liệu các ca sẽ được cập nhật.', function(){
+      var xin = (state.requests||[]).filter(function(q){ return ids.indexOf(q.id)>=0 && q.shift && wantsDelete_(q); }).length;
+      confirmDialog('Duyệt '+ids.length+' yêu cầu đã chọn? Dữ liệu các ca sẽ được cập nhật.'+(xin?'\n\n⚠ Có '+xin+' yêu cầu xin xoá ca. Duyệt hàng loạt không xoá ca, bạn cần bấm Xoá ca ở từng yêu cầu đó.':''), function(){
         bulkApproveRequests(ids);
       });
     };
@@ -605,7 +609,7 @@
       var reason = (q.status==='tu_choi' && q.rejectReason) ? '<div class="req-reason">Lý do: '+esc(q.rejectReason)+'</div>' : '';
       var ctx = (q.status==='cho_duyet') ? reqShiftCtxHTML(q) : '';
       return '<div class="myreq-item">'
-        + '<div class="myreq-top"><span>'+esc(fmtDate(q.date))+' · '+esc(q.channel)+'</span>'+st+'</div>'
+        + '<div class="myreq-top"><span>'+esc(fmtDate(q.date))+' · '+esc(q.channel)+' · #'+shiftCode(q.shiftId)+'</span>'+st+'</div>'
         + ctx + reqDiffHTML(q) + reason
       + '</div>';
     }).join('');
@@ -819,22 +823,92 @@
     }
   }
 
-  /* ----------------- Xoá ----------------- */
-  function removeShift(id){
-    confirmDialog('Xoá ca live này khỏi dữ liệu?', function(){
+  /* ===================== MÃ CA & THẺ CA =====================
+   * Mã ca lấy từ mã định danh có sẵn của ca nên không đổi khi sửa ngày, kênh hay giờ; mọi người nhìn thấy cùng 1 mã. */
+  function shiftKey_(id){
+    var s = String(id==null?'':id), hex = s.replace(/-/g,'');
+    if(/^[0-9a-f]{32}$/i.test(hex)) return hex.toUpperCase();
+    var h = 2166136261; for(var i=0;i<s.length;i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return ('0000000'+(h>>>0).toString(16)).slice(-8).toUpperCase();
+  }
+  function shiftCode(id){ var k = shiftKey_(id); return k.slice(0,4)+'-'+k.slice(4,8); }
+  function codeTag(id){ return '<button type="button" class="sh-code" data-code="'+esc(id)+'" title="Mở thẻ ca">#'+shiftCode(id)+'</button>'; }
+  /** Chuỗi đang gõ có phải mã ca không (từ 4 ký tự, có số hoặc dấu #/-). Trả '' nếu không phải. */
+  function codeQuery_(q){
+    q = String(q||'').trim(); var k = q.replace(/[#\-\s]/g,'');
+    return /^[0-9a-f]{4,32}$/i.test(k) && (/\d/.test(k) || /^#|-/.test(q)) ? k.toUpperCase() : '';
+  }
+  function findShift_(id){ return state.records.filter(function(x){ return x.id===id; })[0] || null; }
+  function pendReqOf_(id){ return pendingReqByShift()[id] || null; }
+  /** Nhân viên ghi chú xin xoá/huỷ ca: hệ thống không tự xoá khi duyệt, phải bấm Xoá ca. */
+  function wantsDelete_(q){
+    if(!q || q.noteNew === q.noteOld) return false;
+    var t = String(q.noteNew||''); if(t.normalize) t = t.normalize('NFC');
+    return /(?:xoá|xóa|xoa|huỷ|hủy)\s+(?:(?:giúp|giùm|dùm|hộ|bỏ|đi|em|e|mình|cho|cái|1|một|2|hai)\s+)*ca(?![a-zà-ỹ])/i.test(t);
+  }
+  function copyCode_(id){
+    var t = shiftCode(id), done = function(){ toast('Đã chép mã ca '+t+'.'); };
+    if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, function(){ prompt('Mã ca:', t); }); else prompt('Mã ca:', t);
+  }
+  var _shiftOpen = null;
+  function openShiftCard(id){
+    var r = findShift_(id); if(!r){ toast('Ca này không còn trong hệ thống hoặc ngoài phạm vi của bạn.', true); return; }
+    _shiftOpen = id;
+    var ed = PERM.canEdit, q = pendReqOf_(id), gw = AUTH.role !== 'staff' ? getGmvWarnings()[id] : null;
+    $('dm_title').textContent = 'Ca #'+shiftCode(id);
+    $('dm_info').innerHTML = '<b>'+esc(r.name)+'</b> <span class="pill '+(r.position==='Host Live'?'host':'la')+'">'+esc(r.position)+'</span>'
+      + '<div class="dm-sub">'+esc(r.channel)+' · '+fmtDateLong(r.date)+' · '+esc(r.start)+'–'+(r.open?'<span class="badge-live">đang live</span>':esc(r.end)+' · '+fmtDur(r.hours)+' · GMV ca '+fmtVND(r.gmv)+'đ')+(r.createdAt?'<br>Check-in lúc '+esc(r.createdAt):'')+'</div>'
+      + (r.note && !ed ? '<div class="dm-sub">Ghi chú: '+esc(r.note)+'</div>' : '');
+    $('dm_alert').innerHTML = (q ? '<div class="dm-req">⏳ Đang có yêu cầu sửa của '+esc(q.requester)+(wantsDelete_(q)?': <b>xin xoá ca</b>':'')+(q.noteNew!==q.noteOld?' ("'+esc(q.noteNew)+'")':'')+'</div>' : '')
+      + (gw ? '<div class="gmv-warn"><b>⚠ Kiểm tra số GMV</b><ul>'+gw.map(function(m){ return '<li>'+esc(m)+'</li>'; }).join('')+'</ul></div>' : '');
+    $('dm_form').style.display = ed ? '' : 'none';
+    if(ed){
+      $('dm_channel').innerHTML = (state.channels.indexOf(r.channel)<0 ? [r.channel] : []).concat(state.channels).map(function(c){ return '<option value="'+esc(c)+'">'+esc(c)+'</option>'; }).join('');
+      $('dm_channel').value = r.channel; $('dm_position').value = r.position; $('dm_date').value = r.date; $('dm_start').value = r.start; $('dm_end').value = r.end || '';
+      var old = !r.gmvStart && !r.gmvEnd; // ca cũ chỉ có GMV tổng
+      $('dm_gmvStart').value = fmtVND(old ? 0 : r.gmvStart); $('dm_gmvEnd').value = r.open ? '' : fmtVND(old ? r.gmv : r.gmvEnd); $('dm_note').value = r.note || '';
+    }
+    $('dm_save').style.display = ed ? '' : 'none';
+    $('dm_del').style.display = PERM.canDel ? '' : 'none';
+    $('dm_photo').style.display = (r.hasStartPhoto || r.hasEndPhoto) ? '' : 'none';
+    $('shiftModal').style.display = 'flex';
+  }
+  function closeShiftCard(){ $('shiftModal').style.display = 'none'; _shiftOpen = null; }
+  function saveShiftCard(){
+    var id = _shiftOpen, r = findShift_(id); if(!r) return;
+    var rec = { date:$('dm_date').value, name:r.name, position:$('dm_position').value, channel:$('dm_channel').value, start:$('dm_start').value, end:$('dm_end').value,
+      gmvStart:parseVND($('dm_gmvStart').value), gmvEnd:parseVND($('dm_gmvEnd').value), note:$('dm_note').value.trim() };
+    if(!rec.date || !rec.start){ toast('Nhập ngày và giờ bắt đầu.', true); return; }
+    if(!rec.end){ toast(r.open ? 'Ca đang live. Nhập giờ kết thúc nếu muốn đóng ca này.' : 'Nhập giờ kết thúc.', true); return; }
+    if(rec.gmvEnd < rec.gmvStart){ toast('GMV cuối ca phải lớn hơn hoặc bằng GMV đầu ca.', true); return; }
     overlay(true);
-    google.script.run
-      .withSuccessHandler(function(res){
-        overlay(false);
-        if(authGate(res)) return;
-        if(!res || !res.success){ toast((res && res.error) || 'Xoá thất bại.', true); return; }
-        toast('Đã xoá ca live.');
-        if(state.editingId === id) resetForm();
-        loadShifts();
-      })
-      .withFailureHandler(onFailure)
-      .deleteShift(AUTH.token, id);
-    }, {danger:true, okText:'Xoá'});
+    google.script.run.withSuccessHandler(function(res){
+      overlay(false); if(authGate(res)) return;
+      if(!res || !res.success){ toast((res && res.error) || 'Lưu thất bại.', true); return; }
+      closeShiftCard(); toast('Đã cập nhật ca #'+shiftCode(id)+'.'); loadShifts();
+    }).withFailureHandler(onFailure).updateShift(AUTH.token, id, rec);
+  }
+
+  /* ----------------- Xoá ----------------- */
+  /** Xoá ca. Nếu ca đang có yêu cầu chờ duyệt thì khép luôn yêu cầu đó, không để treo:
+   *  nhân viên xin xoá -> ghi nhận đã duyệt; yêu cầu khác -> từ chối với lý do ca đã bị xoá. */
+  function removeShift(id){
+    var r = findShift_(id), q = pendReqOf_(id), byReq = q && q.canApprove && wantsDelete_(q);
+    var msg = r ? 'Xoá hẳn ca #'+shiftCode(id)+'?\n'+r.name+' · '+r.position+' · '+r.channel+'\n'+fmtDate(r.date)+' · '+r.start+'–'+(r.open?'đang live':r.end)+' · '+fmtDur(r.hours)+' · GMV '+fmtVND(r.gmv)+'đ' : 'Xoá ca live này khỏi dữ liệu?';
+    confirmDialog(msg+(q?'\n\n'+(byReq?'Yêu cầu xin xoá của nhân viên sẽ được ghi nhận là đã duyệt.':'Yêu cầu sửa đang chờ của ca này sẽ bị đóng.'):'')+'\n\nXoá rồi không khôi phục được.', function(){
+      overlay(true);
+      var fail = function(res, m){ overlay(false); if(authGate(res)) return; toast((res && res.error) || m, true); };
+      var finish = function(){ overlay(false); toast('Đã xoá ca'+(r?' #'+shiftCode(id):'')+'.'); if(state.editingId === id) resetForm(); closeShiftCard(); loadShifts(); };
+      var del = function(){
+        google.script.run.withSuccessHandler(function(res){
+          if(!res || !res.success){ fail(res, 'Xoá thất bại.'); if(byReq) loadShifts(); return; }
+          if(q && q.canApprove && !byReq) google.script.run.withSuccessHandler(finish).withFailureHandler(finish).rejectRequest(AUTH.token, q.id, 'Ca đã bị xoá');
+          else finish();
+        }).withFailureHandler(function(err){ onFailure(err); if(byReq) loadShifts(); }).deleteShift(AUTH.token, id);
+      };
+      if(byReq) google.script.run.withSuccessHandler(function(res){ if(!res || !res.success){ fail(res, 'Không duyệt được yêu cầu.'); return; } del(); }).withFailureHandler(onFailure).approveRequest(AUTH.token, q.id);
+      else del();
+    }, {danger:true, okText:'Xoá ca'});
   }
 
   /* ----------------- Render ----------------- */
@@ -880,6 +954,7 @@
           + '<span class="live-meta">'
             + '<span class="live-checkin">🕐 '+esc(r.start)+'</span>'
             + '<span class="live-elapsed">⏱ '+elapsedSince(r.date, r.start)+'</span>'
+            + (AUTH.role!=='staff' ? codeTag(r.id) : '')
           + '</span>'
           + '</div>';
       }).join('');
@@ -920,7 +995,7 @@
     var posCls = (r.position==='Host Live') ? 'host' : 'la';
     var timeCell = r.open
       ? esc(startD)+' – <span class="badge-live">đang live</span>'
-      : esc(startD)+' – '+esc(endD)+(toMin(endD)<=toMin(startD)?' <span class="plus1d">+1d</span>':'');
+      : esc(startD)+' – '+esc(endD)+(toMin(endD)<toMin(startD)?' <span class="plus1d">+1d</span>':'');
     var photoBtn = (r.hasStartPhoto || r.hasEndPhoto)
       ? '<button class="act" title="Xem ảnh chấm công" data-photo="'+r.id+'" data-ps="'+(r.hasStartPhoto?1:0)+'" data-pe="'+(r.hasEndPhoto?1:0)+'">📷</button>' : '';
     var acts = (showActions && PERM.canEdit ? '<button class="act" title="Sửa" data-edit="'+r.id+'">✎</button>' : '')
@@ -943,6 +1018,7 @@
       + '<div class="hi-meta">'
         + '<span class="hi-time">'+timeCell+'</span>'
         + '<span class="hi-dur">'+(r.open?'':('· '+fmtDur(hoursD)))+'</span>'
+        + codeTag(r.id)
         + '<span class="hi-gmv">'+(r.open?'':(fmtVND(r.gmv)+'đ'))+'</span>'
       + '</div>'
       + warnHtml
@@ -1037,7 +1113,9 @@
   }
   function getFiltered(){
     var ch = $('filterChannel').value;
-    var nm = $('filterName').value.trim().toLowerCase();
+    var nm = $('filterName').value.trim().toLowerCase(), code = codeQuery_(nm);
+    var byCode = code ? state.records.filter(function(r){ return shiftKey_(r.id).indexOf(code)===0; }) : [];
+    if(byCode.length) return byCode.sort(function(a,b){ return (b.date+b.start).localeCompare(a.date+a.start); }); // tìm theo mã ca: bỏ qua lọc kỳ và kênh
     return state.records
       .filter(function(r){ return (!ch || r.channel===ch) && (!nm || r.name.toLowerCase().indexOf(nm)>=0) && inPeriod(r.date); })
       .sort(function(a,b){ return (b.date+b.start).localeCompare(a.date+a.start); });
@@ -1051,7 +1129,7 @@
 
   function toMin(t){ var p = String(t).split(':'); return (Number(p[0])||0)*60 + (Number(p[1])||0); }
   // Khoảng thời gian của ca theo phút; ca qua đêm (kết thúc < bắt đầu) thì +24h.
-  function shiftInterval(r){ var s = toMin(r.start), e = toMin(r.end); if(e <= s) e += 1440; return [s, e]; }
+  function shiftInterval(r){ var s = toMin(r.start), e = toMin(r.end); if(e < s) e += 1440; return [s, e]; }
 
   // ── DOANH SỐ KÊNH (không tính trùng khi nhiều Host live chồng giờ) ──
   // Mỗi Host có GMV ca (cuối − đầu) trên khoảng giờ của mình => tốc độ GMV/phút.
@@ -1062,7 +1140,7 @@
     var iv = [];
     shifts.forEach(function(r){
       if(String(r.position).toLowerCase().indexOf('host') < 0 || r.open || !r.end) return;
-      var s = toMin(r.start), e = toMin(r.end); if(e <= s) e += 1440;
+      var s = toMin(r.start), e = toMin(r.end); if(e < s) e += 1440;
       var d = e - s; if(d <= 0) return;
       var g = Math.max(0, (Number(r.gmvEnd)||0) - (Number(r.gmvStart)||0));
       iv.push({ s:s, e:e, rate:g/d });
@@ -1484,7 +1562,7 @@
   function updateDuration(){
     var s = $('f_start').value, e = $('f_end').value;
     var txt = fmtDur(calcHours(s, e));
-    if(s && e && toMin(e) <= toMin(s)) txt += '  ·  qua đêm (+1 ngày)';
+    if(s && e && toMin(e) < toMin(s)) txt += '  ·  qua đêm (+1 ngày)';
     $('durationOut').textContent = txt;
   }
   function updateGmv(){
@@ -1584,7 +1662,7 @@
     return { long: long, dups: dups, gmv: gmv };
   }
   function alShiftCell_(r){
-    return '<b>'+esc(r.name)+'</b> <span class="al-pos">'+esc(r.position)+'</span><br><span class="al-sub">'+esc(r.start)+'–'+(r.open ? 'đang live' : esc(r.end))+(r.channel ? ' · '+esc(r.channel) : '')+'</span>';
+    return '<b>'+esc(r.name)+'</b> <span class="al-pos">'+esc(r.position)+'</span><br><span class="al-sub">'+esc(r.start)+'–'+(r.open ? 'đang live' : esc(r.end))+(r.channel ? ' · '+esc(r.channel) : '')+'</span> '+codeTag(r.id);
   }
   function renderAlerts(){
     var box = $('tab-alerts'); if(!box) return;
@@ -1604,7 +1682,7 @@
       '<div class="table-scroll"><table><thead><tr><th>Ngày</th><th>Nhân sự</th><th>Kênh</th><th>Giờ</th><th>GMV đầu → cuối</th><th>Nội dung cảnh báo</th></tr></thead><tbody>' +
       d.gmv.map(function(x){
         var r = x.r;
-        return '<tr class="al-row"><td>'+fmtDate(r.date)+'</td><td><b>'+esc(r.name)+'</b> <span class="al-pos">'+esc(r.position)+'</span></td><td>'+esc(r.channel)+'</td>' +
+        return '<tr class="al-row"><td>'+fmtDate(r.date)+'</td><td><b>'+esc(r.name)+'</b> <span class="al-pos">'+esc(r.position)+'</span><br>'+codeTag(r.id)+'</td><td>'+esc(r.channel)+'</td>' +
           '<td>'+esc(r.start)+'–'+(r.open ? '<span class="badge-live">đang live</span>' : esc(r.end))+'</td>' +
           '<td>'+fmtVND(r.gmvStart)+(r.open ? '' : ' → '+fmtVND(r.gmvEnd))+'</td>' +
           '<td class="al-msg">'+x.msgs.map(function(m){ return '<div>• '+esc(m)+'</div>'; }).join('')+'</td></tr>';
@@ -1613,7 +1691,7 @@
       '<div class="table-scroll"><table><thead><tr><th>Ngày</th><th>Nhân sự</th><th>Kênh</th><th>Vị trí</th><th>Giờ</th><th>Thời lượng</th></tr></thead><tbody>' +
       d.long.map(function(x){
         var r = x.r;
-        return '<tr class="al-row"><td>'+fmtDate(r.date)+'</td><td><b>'+esc(r.name)+'</b></td><td>'+esc(r.channel)+'</td><td>'+esc(r.position)+'</td>' +
+        return '<tr class="al-row"><td>'+fmtDate(r.date)+'</td><td><b>'+esc(r.name)+'</b><br>'+codeTag(r.id)+'</td><td>'+esc(r.channel)+'</td><td>'+esc(r.position)+'</td>' +
           '<td>'+esc(r.start)+'–'+(r.open ? '<span class="badge-live">đang live</span>' : esc(r.end))+'</td>' +
           '<td><span class="al-dur">'+fmtDur_(x.dur)+'</span>'+(r.open ? ' <span class="al-sub">(chưa check-out)</span>' : '')+'</td></tr>';
       }).join('') + '</tbody></table></div>';
@@ -3406,7 +3484,7 @@
 
   /* ===================== XUẤT EXCEL (.xlsx) =====================
    * Xuất dữ liệu ĐANG LỌC ra file Excel 4 sheet để dễ kiểm tra:
-   *   - Chi tiết:     mọi ca (14 cột)
+   *   - Chi tiết:     mọi ca (15 cột)
    *   - Theo ngày:    tổng hợp theo ngày (chỉ tính Host cho doanh số)
    *   - Theo nhân sự: tổng hợp theo nhân sự, xếp GMV giảm dần
    *   - Theo kênh:    tổng hợp theo kênh, xếp doanh số giảm dần
@@ -3424,7 +3502,7 @@
 
     // ── SHEET 1: Chi tiết ca live ─────────────────────────────
     var detHead = ['Ngày','Thứ','Loại ngày','Tên nhân sự','Vị trí','Kênh',
-                   'Bắt đầu','Kết thúc','Giờ live','GMV đầu ca','GMV cuối ca','GMV ghi nhận','Ghi chú','Trạng thái'];
+                   'Bắt đầu','Kết thúc','Giờ live','GMV đầu ca','GMV cuối ca','GMV ghi nhận','Ghi chú','Trạng thái','Mã ca'];
     var detData = [detHead];
     rows.forEach(function(r){
       var d = new Date(r.date + 'T00:00:00');
@@ -3439,13 +3517,14 @@
         Number(r.gmvEnd) || 0,
         Number(r.gmv) || 0,
         r.note || '',
-        r.open ? 'Đang live' : 'Đã xong'
+        r.open ? 'Đang live' : 'Đã xong',
+        shiftCode(r.id)
       ]);
     });
     var ws1 = XLSX.utils.aoa_to_sheet(detData);
     ws1['!cols'] = [
       {wch:12},{wch:5},{wch:12},{wch:22},{wch:14},{wch:18},
-      {wch:8},{wch:8},{wch:9},{wch:14},{wch:14},{wch:14},{wch:26},{wch:11}
+      {wch:8},{wch:8},{wch:9},{wch:14},{wch:14},{wch:14},{wch:26},{wch:11},{wch:11}
     ];
     ws1['!autofilter'] = { ref: XLSX.utils.encode_range({ s:{r:0,c:0}, e:{r:detData.length-1, c:detHead.length-1} }) };
     applyNumFmt_(ws1, ['I'], '#,##0.00');
@@ -4308,6 +4387,17 @@
     function onHistFilterChange_(){ state.histDays = 14; renderAll(); }
     $('filterChannel').addEventListener('change', onHistFilterChange_);
     $('filterName').addEventListener('input', onHistFilterChange_);
+    $('filterName').addEventListener('keydown', function(e){ // Enter khi gõ đúng 1 mã ca: mở luôn thẻ ca
+      if(e.key!=='Enter' || !codeQuery_(this.value)) return; var x = getFiltered(); if(x.length===1) openShiftCard(x[0].id);
+    });
+    document.addEventListener('click', function(e){ var b = e.target.closest && e.target.closest('[data-code]'); if(b){ e.preventDefault(); openShiftCard(b.getAttribute('data-code')); } });
+    $('dm_close').addEventListener('click', closeShiftCard);
+    $('dm_save').addEventListener('click', saveShiftCard);
+    $('dm_del').addEventListener('click', function(){ if(_shiftOpen) removeShift(_shiftOpen); });
+    $('dm_copy').addEventListener('click', function(){ if(_shiftOpen) copyCode_(_shiftOpen); });
+    $('dm_photo').addEventListener('click', function(){ var r = findShift_(_shiftOpen); if(r) viewPhotos(r.id, r.hasStartPhoto, r.hasEndPhoto); });
+    $('shiftModal').addEventListener('click', function(e){ if(e.target === $('shiftModal')) closeShiftCard(); });
+    ['dm_gmvStart','dm_gmvEnd'].forEach(function(id){ $(id).addEventListener('blur', function(e){ if(e.target.value) e.target.value = fmtVND(parseVND(e.target.value)); }); });
     $('f_gmvStart').addEventListener('input', updateGmv);
     $('f_gmvEnd').addEventListener('input', updateGmv);
     $('f_gmvStart').addEventListener('blur', function(e){ if(e.target.value) e.target.value = fmtVND(parseVND(e.target.value)); });

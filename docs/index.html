@@ -660,7 +660,7 @@
       <!-- RECORDS -->
       <div class="card">
         <div class="card-head"><h2>Lịch sử ca live</h2></div>
-        <p class="hint">Dữ liệu lấy trực tiếp từ Google Sheets.</p>
+        <p class="hint">Bấm vào mã ca (VD #90DC-6CCC) để xem chi tiết. Gõ mã ca vào ô tìm kiếm để tìm ca ở mọi kỳ, mọi kênh.</p>
 
         <div class="toolbar">
           <select id="filterPeriod">
@@ -675,7 +675,7 @@
           <select id="filterChannel">
             <option value="">Tất cả kênh</option>
           </select>
-          <input type="text" id="filterName" placeholder="Lọc theo tên...">
+          <input type="text" id="filterName" placeholder="Tên hoặc mã ca…">
           <button class="btn-ghost" id="exportBtn" title="Xuất dữ liệu đang lọc ra file Excel (.xlsx) gồm 4 sheet">📊 Xuất Excel</button>
         </div>
 
@@ -1040,12 +1040,14 @@
       </div>
     </div>
 
-    <!-- MODAL: SỬA CA TỪ CARD CA TRÙNG (Owner/Lead) -->
-    <div id="dupEditModal" class="modal" style="display:none;">
-      <div class="modal-box">
-        <div class="confirm-title">Sửa ca (từ danh sách trùng)</div>
-        <div class="req-modal-info" id="dm_info"></div>
-        <p class="hint" style="margin:4px 0 14px;">Áp dụng thay đổi ngay không cần duyệt.</p>
+    <!-- THẺ CA: mở khi bấm vào mã ca (Owner/Lead sửa, xoá được; vai trò khác chỉ xem) -->
+    <div id="shiftModal" class="modal" style="display:none;">
+      <div class="modal-box dm-box">
+        <div class="dm-head"><div class="confirm-title" id="dm_title">Ca</div><button type="button" class="btn-ghost" id="dm_copy">Chép mã</button><button type="button" class="modal-x" id="dm_close" title="Đóng" aria-label="Đóng">✕</button></div>
+        <div id="dm_info"></div>
+        <div id="dm_alert"></div>
+        <div id="dm_form">
+        <p class="hint" style="margin:12px 0 12px;">Sửa ở đây có hiệu lực ngay, không cần duyệt.</p>
         <div class="row2">
           <div class="field"><label>Vị trí</label>
             <select id="dm_position">
@@ -1067,8 +1069,10 @@
           <div class="field"><label>GMV cuối ca (đ)</label><input type="text" id="dm_gmvEnd" inputmode="numeric"></div>
         </div>
         <div class="field"><label>Ghi chú</label><input type="text" id="dm_note" placeholder="Ghi chú (nếu có)"></div>
-        <div class="confirm-actions">
-          <button class="btn-ghost" id="dm_cancel">Huỷ</button>
+        </div>
+        <div class="confirm-actions dm-acts">
+          <button class="btn-ghost dm-del" id="dm_del">🗑 Xoá ca</button>
+          <button class="btn-ghost" id="dm_photo">📷 Xem ảnh</button>
           <button class="btn" id="dm_save">Lưu thay đổi</button>
         </div>
       </div>

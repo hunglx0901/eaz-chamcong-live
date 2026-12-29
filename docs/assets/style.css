@@ -645,3 +645,36 @@ body.ck-has-draft #toasts { bottom:96px; }
 .ck-grp .ck-subrow { padding-top:2px; }
 .ck-subrow .ck-who { margin-left:4px; padding-left:12px; border-left:2px solid #d9ccf8; }
 .ck-code { white-space:nowrap; }
+
+/* ===== Mã ca & thẻ ca ===== */
+.sh-code { border:none; background:#f1ebff; color:#6236c2; border-radius:7px; padding:3px 8px; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:11.5px; font-weight:600; letter-spacing:.2px; cursor:pointer; white-space:nowrap; }
+.sh-code:hover { background:#e3d7ff; }
+.sh-code:focus-visible { outline:2px solid var(--accent-2); outline-offset:2px; }
+.req-shift-ctx-title .sh-code { margin-left:6px; text-transform:none; }
+.al-row .sh-code { margin-top:4px; }
+.dm-box { padding:22px 24px; }
+.dm-head { display:flex; align-items:center; gap:10px; margin-bottom:12px; }
+.dm-head .confirm-title { flex:1; margin:0; font-variant-numeric:tabular-nums; }
+.dm-head .btn-ghost { padding:7px 12px; }
+#dm_info { font-size:15px; }
+.dm-sub { font-size:13px; color:var(--text-dim); margin-top:4px; line-height:1.55; }
+.dm-req, .req-del-hint { margin-top:10px; padding:9px 12px; border-radius:10px; background:#fff4e0; color:#7a4a00; font-size:13px; line-height:1.5; }
+#dm_alert .gmv-warn { margin-top:10px; }
+.dm-acts { flex-wrap:wrap; }
+.dm-del { margin-right:auto; color:#b91c1c !important; }
+.btn-reqdel { flex:1; border:none; border-radius:11px; padding:10px; font-family:inherit; font-size:13.5px; font-weight:700; cursor:pointer; background:#b91c1c; color:#fff; }
+.btn-reqdel:hover { background:#991414; }
+#confirmModal { z-index:70; }
+#photoModal { z-index:65; }
+#dm_form .hint { font-size:12.5px; color:var(--text-dim); }
+@media (max-width:560px){
+  .hi-meta .sh-code { order:2; }
+  .dm-box { padding:18px 16px; }
+  .dm-box .row2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .dm-box .field { margin-bottom:10px; min-width:0; }
+  .dm-box .row2 .field { margin-bottom:0; }
+  .dm-box .row2 { margin-bottom:10px; }
+  .dm-box input, .dm-box select { padding-left:10px; padding-right:8px; min-width:0; }
+  .dm-acts { margin-top:14px; gap:8px; }
+  .dm-acts .btn, .dm-acts .btn-ghost { padding:11px 12px; font-size:13.5px; }
+}
