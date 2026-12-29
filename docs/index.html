@@ -568,6 +568,13 @@
         </div>
       </div>
 
+      <!-- CA CỦA TÔI Ở KÊNH KHÁC (Lead tự đi live) -->
+      <div class="card" id="ownCard" style="display:none;">
+        <div class="card-head"><h2>Ca của tôi ở kênh khác</h2></div>
+        <p class="hint">10 ca gần nhất ở kênh bạn không quản lý. Cần sửa thì gửi yêu cầu, lead kênh đó duyệt.</p>
+        <div id="ownList"></div>
+      </div>
+
       <!-- FORM -->
       <div class="card" id="manualFormCard">
         <div class="card-head">
@@ -938,7 +945,7 @@
           </select>
         </div>
         <div class="field" id="nu_channelWrap"><label id="nu_channelLabel">Kênh phụ trách (chọn nhiều)</label><div id="nu_channel" class="chk-list"></div></div>
-        <div class="field" id="nu_staffWrap"><label>Gắn với nhân sự</label><select id="nu_staff"></select>
+        <div class="field" id="nu_staffWrap"><label id="nu_staffLbl">Gắn với nhân sự</label><select id="nu_staff"></select>
           <input type="text" id="nu_newStaff" placeholder="… hoặc nhập tên nhân sự mới" style="margin-top:8px;">
           <p class="hint" style="margin:6px 0 0;">Chọn nhân sự có sẵn, hoặc gõ tên nhân sự mới vào ô dưới (sẽ tự thêm vào danh sách).</p>
         </div>

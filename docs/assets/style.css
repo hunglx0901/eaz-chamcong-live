@@ -709,3 +709,5 @@ body.ck-has-draft #toasts { bottom:96px; }
 .tk-sev { display:inline-block; border-radius:6px; padding:1px 7px; font-size:11.5px; font-weight:700; margin-right:3px; }
 .tk-sev.s2 { background:#fde2e2; color:#a11616; }
 .tk-sev.s1 { background:#fff0d6; color:#8a5200; }
+
+.own-d { font-size:12.5px; font-weight:700; color:var(--text-dim); margin:12px 0 5px; }

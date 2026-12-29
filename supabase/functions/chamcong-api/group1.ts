@@ -2,6 +2,8 @@ import { sql, Auth, ok, fail, authErr, denyErr, verifyToken, makeToken, hashPw, 
   nowString, todayStr, timeStr, asTimeStr, computeHours, roundInTime, roundOutTime, esc, fmtVnd, sendTelegram, savePhoto, readPhoto, deletePhoto } from "./lib.ts";
 
 const L = (s: unknown) => String(s ?? "").trim().toLowerCase();
+/** Được tự chấm công: nhân viên, hoặc Lead có gắn với 1 nhân sự. */
+export const canClock = (a: Auth) => a.role === "staff" || (a.role === "lead" && !!String(a.staff || "").trim());
 const num = (v: unknown) => Number(v) || 0;
 
 /* ======================= ĐĂNG NHẬP / TÀI KHOẢN ======================= */
@@ -99,9 +101,10 @@ export async function createUser(token: string, username: string, password: stri
   const ex = await sql`select 1 from chamcong.users where lower(trim(username))=${L(username)}`;
   if (ex.length) return fail("Tên đăng nhập đã tồn tại.");
   const salt = crypto.randomUUID();
-  if (role === "staff") await ensureStaff(String(staff).trim());
+  const staffName = role === "staff" || role === "lead" ? String(staff || "").trim() : ""; // Lead gắn nhân sự (tuỳ chọn) thì tự check-in được
+  if (staffName) await ensureStaff(staffName);
   await sql`insert into chamcong.users(username,hash,salt,vai_tro,kenh,nhan_su,tao_luc,da_thiet_lap,kenh_quan_ly)
-    values(${username},${await hashPw(password, salt)},${salt},${role},${role === "lead" || role === "staff" ? chans.join("|") : ""},${role === "staff" ? String(staff).trim() : ""},${nowString()},'',${managedChans.join("|")})`;
+    values(${username},${await hashPw(password, salt)},${salt},${role},${role === "lead" || role === "staff" ? chans.join("|") : ""},${staffName},${nowString()},'',${managedChans.join("|")})`;
   return ok();
 }
 
@@ -122,7 +125,7 @@ export async function updateUser(token: string, username: string, role: string, 
   if (role === "lead" && !chans.length) return fail("Lead cần gán ít nhất 1 kênh.");
   if (role === "staff" && !String(staff || "").trim()) return fail("Nhân viên cần gán 1 nhân sự.");
   await sql`update chamcong.users set vai_tro=${role}, kenh=${role === "lead" || role === "staff" ? chans.join("|") : ""},
-    nhan_su=${role === "staff" ? String(staff).trim() : ""}, kenh_quan_ly=${role === "staff" ? splitChannels(managed).join("|") : ""}
+    nhan_su=${role === "staff" || role === "lead" ? String(staff || "").trim() : ""}, kenh_quan_ly=${role === "staff" ? splitChannels(managed).join("|") : ""}
     where lower(trim(username))=${L(username)}`;
   return ok();
 }
@@ -199,8 +202,9 @@ export async function getChannels(token: string) {
   try {
     const r = await sql`select ten from chamcong.kenh`;
     let names: string[] = ([...new Set(r.map((x: any) => String(x.ten).trim()).filter(Boolean))] as string[]).sort((a, b) => a.localeCompare(b, "vi"));
+    const clock = canClock(auth) ? names : []; // kênh được chọn khi tự check-in: mọi kênh
     if (auth.role === "lead") { const s = leadChannelsLower(auth); names = names.filter((n) => s.includes(n.toLowerCase())); }
-    return ok({ data: names });
+    return ok({ data: names, clock });
   } catch (e) { return fail("Lỗi đọc kênh: " + (e as Error).message); }
 }
 
@@ -235,7 +239,10 @@ export async function getShifts(token: string) {
         gmvStart: num(r.gmv_dau), gmvEnd: num(r.gmv_cuoi), open: !closed, hasStartPhoto: !!String(r.anh_dau || "").trim(), hasEndPhoto: !!String(r.anh_cuoi || "").trim(),
       };
     });
-    if (auth.role === "lead") { const s = leadChannelsLower(auth); data = data.filter((x) => s.includes(x.channel.toLowerCase())); }
+    if (auth.role === "lead") { // Lead có gắn nhân sự: kèm ca của chính mình ở kênh khác, đánh dấu ownOnly để không lẫn vào số liệu kênh mình quản lý
+      const s = leadChannelsLower(auth), nm = L(auth.staff);
+      data = data.filter((x) => s.includes(x.channel.toLowerCase()) || (nm && L(x.name) === nm)).map((x) => (s.includes(x.channel.toLowerCase()) ? x : { ...x, ownOnly: true }));
+    }
     else if (auth.role === "staff") {
       const nm = L(auth.staff), m = auth.managed.map((c) => c.toLowerCase());
       data = data.filter((x) => L(x.name) === nm || m.includes(x.channel.toLowerCase()));
@@ -304,7 +311,7 @@ export async function getShiftPhoto(token: string, shiftId: string, which: strin
   const r = await sql`select ten,kenh,anh_dau,anh_cuoi from chamcong.ca_live where id=${shiftId}`;
   if (!r.length) return fail("Không tìm thấy ca.");
   const { ten, kenh } = r[0];
-  if (auth.role === "lead" && !leadHasChannel(auth, kenh)) return denyErr();
+  if (auth.role === "lead" && !leadHasChannel(auth, kenh) && !(auth.staff && L(ten) === L(auth.staff))) return denyErr();
   if (auth.role === "staff") {
     const mine = L(ten) === L(auth.staff), inManaged = auth.managed.some((c) => c.toLowerCase() === String(kenh).toLowerCase());
     if (!mine && !inManaged) return denyErr();
@@ -347,8 +354,9 @@ async function gmvDropWarn(channel: string, ngay: string, nowMin: number, exclud
   return "";
 }
 
-/** Tự ghi nhận kênh vừa làm vào tài khoản nhân viên. */
+/** Tự ghi nhận kênh vừa làm vào tài khoản nhân viên. KHÔNG áp dụng cho Lead: với Lead, cột kenh là kênh được quản lý. */
 async function addMyChannel(auth: Auth, channel: string): Promise<string[] | null> {
+  if (auth.role !== "staff") return null;
   try {
     const u = await sql`select kenh from chamcong.users where lower(trim(username))=${L(auth.username)}`;
     if (!u.length) return null;
@@ -371,7 +379,7 @@ async function alertHostOverlap(id: string, name: string, channel: string, posit
 
 export async function checkIn(token: string, rec: any, photoB64: string) {
   const auth = await verifyToken(token); if (!auth) return authErr();
-  if (auth.role !== "staff") return fail("Chức năng chấm công chỉ dành cho Nhân viên.");
+  if (!canClock(auth)) return fail("Tài khoản này chưa gắn với nhân sự nên không chấm công được.");
   rec = rec || {}; rec.name = auth.staff;
   if (!photoB64) return fail("Cần chụp ảnh đầu ca.");
   if (!String(rec.name || "").trim()) return fail("Thiếu nhân sự.");
@@ -402,7 +410,7 @@ export async function checkIn(token: string, rec: any, photoB64: string) {
 
 export async function checkOut(token: string, shiftId: string, gmvEnd: number, photoB64: string, confirmGmv?: boolean) {
   const auth = await verifyToken(token); if (!auth) return authErr();
-  if (auth.role !== "staff") return fail("Chức năng chấm công chỉ dành cho Nhân viên.");
+  if (!canClock(auth)) return fail("Tài khoản này chưa gắn với nhân sự nên không chấm công được.");
   if (!photoB64) return fail("Cần chụp ảnh cuối ca.");
   const r = await sql`select * from chamcong.ca_live where id=${shiftId}`;
   if (!r.length) return fail("Không tìm thấy ca.");
@@ -431,7 +439,7 @@ export async function checkOut(token: string, shiftId: string, gmvEnd: number, p
     làm tròn tới 15 phút gần nhất, nên tổng giờ làm không bị hụt. */
 export async function switchChannel(token: string, shiftId: string, rec: any, photoEnd: string, photoStart: string) {
   const auth = await verifyToken(token); if (!auth) return authErr();
-  if (auth.role !== "staff") return fail("Chức năng chấm công chỉ dành cho Nhân viên.");
+  if (!canClock(auth)) return fail("Tài khoản này chưa gắn với nhân sự nên không chấm công được.");
   rec = rec || {};
   const r = await sql`select * from chamcong.ca_live where id=${shiftId}`;
   if (!r.length) return fail("Không tìm thấy ca.");

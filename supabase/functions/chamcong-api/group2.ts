@@ -1,5 +1,5 @@
 import { sql, Auth, ok, fail, authErr, denyErr, verifyToken, leadHasChannel, nowString, asTimeStr, computeHours, esc, sendTelegram } from "./lib.ts";
-import { getStaff, getChannels } from "./group1.ts";
+import { getStaff, getChannels, canClock } from "./group1.ts";
 
 const L = (s: unknown) => String(s ?? "").trim().toLowerCase();
 const num = (v: unknown) => Number(v) || 0;
@@ -18,7 +18,7 @@ function canViewChannelReq(auth: Auth, channel: string) {
 
 export async function submitEditRequest(token: string, shiftId: string, payload: any) {
   const auth = await verifyToken(token); if (!auth) return authErr();
-  if (auth.role !== "staff") return fail("Chỉ Nhân viên mới gửi yêu cầu sửa.");
+  if (!canClock(auth)) return fail("Tài khoản này chưa gắn với nhân sự nên không gửi được yêu cầu.");
   payload = payload || {};
   try {
     const s = await sql`select * from chamcong.ca_live where id=${shiftId}`;

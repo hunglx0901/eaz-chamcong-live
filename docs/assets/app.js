@@ -69,6 +69,7 @@
     AUTH.firstLogin = !!res.firstLogin;
     AUTH.managed = res.managed || [];
     PERM = computePerm(AUTH.role);
+    if(AUTH.role === 'lead' && AUTH.staff) PERM.checkInFlow = true; // Lead có gắn nhân sự thì tự check-in được
     try { if(res.token) localStorage.setItem('eaz_token', res.token); } catch(e){}
   }
   function showLogin(msg){
@@ -91,7 +92,7 @@
   }
   function doLogout(expired){
     try { localStorage.removeItem('eaz_token'); } catch(e){}
-    AUTH = { token:null, role:null, channel:'', staff:'', username:'' };
+    AUTH = { token:null, role:null, channel:'', staff:'', username:'' }; state.ownShifts = []; state.clockChannels = null;
     TK = { data:{}, months:{}, local:null, loading:false, up:'', apiErr:'' };
     showLogin(expired ? 'Phiên đã hết hạn, đăng nhập lại nhé.' : '');
   }
@@ -125,7 +126,7 @@
   function applyRoleUI(){
     $('userBox').style.display = '';
     $('userName').textContent = AUTH.username;
-    var extra = (AUTH.role==='lead' && AUTH.channels.length) ? (' · ' + AUTH.channels.join(', '))
+    var extra = (AUTH.role==='lead' && AUTH.channels.length) ? (' · ' + AUTH.channels.join(', ') + (AUTH.staff ? ' · ' + AUTH.staff : ''))
               : (AUTH.role==='staff' && AUTH.staff) ? (' · ' + AUTH.staff) : '';
     $('userRole').textContent = roleLabel(AUTH.role) + extra;
     var first = null;
@@ -265,6 +266,8 @@
         if(authGate(res)) return;
         if(!res || !res.success){ toast((res && res.error) || 'Không tải được kênh.', true); return; }
         state.channels = res.data || [];
+        state.clockChannels = (res.clock && res.clock.length) ? res.clock : state.channels;
+        if(PERM.checkInFlow) renderCheckCard();
         renderChannelList();
         renderChannelOptions();
         renderAll();
@@ -415,7 +418,7 @@
         if(!res || !res.success){ toast((res && res.error) || 'Không tải được dữ liệu.', true); return; }
         // FIX: Chuẩn hoá start/end về "HH:mm" cho mọi ca (chống Date object từ sheet).
         // Với ca đã đóng mà hours = 0 do dữ liệu cũ sai, tính lại từ start/end đã chuẩn.
-        state.records = (res.data || []).map(function(r){
+        var recs = (res.data || []).map(function(r){
           r.start = normalizeShiftTime(r.start);
           r.end = normalizeShiftTime(r.end);
           if(!r.open && r.start && r.end && (!r.hours || r.hours === 0)){
@@ -423,6 +426,9 @@
           }
           return r;
         });
+        // Lead: ca của chính mình ở kênh không quản lý để riêng, không lẫn vào số liệu và cảnh báo của kênh
+        state.records = recs.filter(function(r){ return !r.ownOnly; });
+        state.ownShifts = recs.filter(function(r){ return r.ownOnly; });
         state.recVer = (state.recVer||0) + 1;
         invalidatePayCache();
         renderAll();
@@ -444,6 +450,7 @@
         state.requests = res.data || [];
         renderApprovals();
         renderMyRequests();
+        renderOwnShifts();
         renderHistory(); // cập nhật badge "Chờ duyệt"
       })
       .withFailureHandler(function(){})
@@ -602,7 +609,7 @@
   // Danh sách yêu cầu của tôi (Nhân viên xem trạng thái)
   function renderMyRequests(){
     var card = $('myReqCard'); if(!card) return;
-    if(AUTH.role !== 'staff'){ card.style.display='none'; return; }
+    if(!PERM.checkInFlow){ card.style.display='none'; return; }
     var mine = (state.requests||[]).filter(function(q){ return q.mine; }).slice(0,8);
     if(!mine.length){ card.style.display='none'; return; }
     card.style.display='';
@@ -708,15 +715,15 @@
     el.textContent = x.err || ('Thời lượng ca: '+fmtDur(x.min/60)+(x.outDate !== x.date ? ' · qua đêm, check-out ngày '+fmtDate(x.outDate) : ''));
   }
   function openReqForm(shiftId){
-    var r = state.records.filter(function(x){ return x.id===shiftId; })[0];
+    var r = findShift_(shiftId);
     if(!r){ toast('Không tìm thấy ca.', true); return; }
     $('rq_shiftId').value = shiftId;
     $('rq_info').innerHTML = esc(fmtDate(r.date)) + ' · ' + esc(r.channel) + ' · ' + esc(r.position);
     if($('rq_position')) $('rq_position').value = (r.position === 'LA') ? 'LA' : 'Host Live';
     if($('rq_channel')){
-      var opts = state.channels.map(function(c){ return '<option value="'+esc(c)+'">'+esc(c)+'</option>'; }).join('');
+      var reqCh = state.clockChannels || state.channels, opts = reqCh.map(function(c){ return '<option value="'+esc(c)+'">'+esc(c)+'</option>'; }).join('');
       $('rq_channel').innerHTML = opts;
-      if(state.channels.indexOf(r.channel) >= 0){
+      if(reqCh.indexOf(r.channel) >= 0){
         $('rq_channel').value = r.channel;
       } else if(r.channel){
         $('rq_channel').insertAdjacentHTML('beforeend', '<option value="'+esc(r.channel)+'">'+esc(r.channel)+' (đã xoá)</option>');
@@ -906,7 +913,7 @@
     q = String(q||'').trim(); var k = q.replace(/[#\-\s]/g,'');
     return /^[0-9a-f]{4,32}$/i.test(k) && (/\d/.test(k) || /^#|-/.test(q)) ? k.toUpperCase() : '';
   }
-  function findShift_(id){ return state.records.filter(function(x){ return x.id===id; })[0] || null; }
+  function findShift_(id){ return state.records.concat(state.ownShifts||[]).filter(function(x){ return x.id===id; })[0] || null; }
   function pendReqOf_(id){ return pendingReqByShift()[id] || null; }
   /** Nhân viên ghi chú xin xoá/huỷ ca: hệ thống không tự xoá khi duyệt, phải bấm Xoá ca. */
   function wantsDelete_(q){
@@ -922,7 +929,7 @@
   function openShiftCard(id){
     var r = findShift_(id); if(!r){ toast('Ca này không còn trong hệ thống hoặc ngoài phạm vi của bạn.', true); return; }
     _shiftOpen = id;
-    var ed = PERM.canEdit, q = pendReqOf_(id), gw = AUTH.role !== 'staff' ? getGmvWarnings()[id] : null;
+    var ed = PERM.canEdit && !r.ownOnly, q = pendReqOf_(id), gw = AUTH.role !== 'staff' ? getGmvWarnings()[id] : null;
     $('dm_title').textContent = 'Ca #'+shiftCode(id);
     $('dm_info').innerHTML = '<b>'+esc(r.name)+'</b> <span class="pill '+(r.position==='Host Live'?'host':'la')+'">'+esc(r.position)+'</span>'
       + '<div class="dm-sub">'+esc(r.channel)+' · '+fmtDateLong(r.date)+' · '+esc(r.start)+'–'+(r.open?'<span class="badge-live">đang live</span>':esc(r.end)+nextDay_(r.date, r.start, r.end)+' · '+fmtDur(r.hours)+' · GMV ca '+fmtVND(r.gmv)+'đ')+(r.createdAt?'<br>Check-in lúc '+esc(r.createdAt):'')+'</div>'
@@ -940,7 +947,7 @@
     }
     if(ed) dmDur_();
     $('dm_save').style.display = ed ? '' : 'none';
-    $('dm_del').style.display = PERM.canDel ? '' : 'none';
+    $('dm_del').style.display = (PERM.canDel && !r.ownOnly) ? '' : 'none';
     $('dm_photo').style.display = (r.hasStartPhoto || r.hasEndPhoto) ? '' : 'none';
     $('shiftModal').style.display = 'flex';
   }
@@ -987,7 +994,7 @@
   }
 
   /* ----------------- Render ----------------- */
-  function renderAll(){ renderSummary(); renderLiveNow(); renderApprovals(); renderMyRequests(); renderHistory(); renderBreakdown(); try{ renderAlerts(); }catch(e){} }
+  function renderAll(){ renderSummary(); renderLiveNow(); renderApprovals(); renderMyRequests(); renderOwnShifts(); renderHistory(); renderBreakdown(); try{ renderAlerts(); }catch(e){} }
 
   // ── PANEL "ĐANG LIVE" ────────────────────────────────────────────
   // Thời gian đã live tính từ giờ bắt đầu ca tới hiện tại.
@@ -1076,7 +1083,7 @@
     var acts = (showActions && PERM.canEdit ? '<button class="act" title="Sửa" data-edit="'+r.id+'">✎</button>' : '')
              + (showActions && PERM.canDel ? '<button class="act del" title="Xoá" data-del="'+r.id+'">✕</button>' : '');
     // Nhân viên: nút "Yêu cầu sửa" cho ca của chính mình (hoặc badge nếu đang chờ duyệt)
-    var isMine = (AUTH.role==='staff') && (String(r.name).toLowerCase() === String(AUTH.staff).toLowerCase());
+    var isMine = (AUTH.role==='staff' || r.ownOnly) && (String(r.name).toLowerCase() === String(AUTH.staff).toLowerCase());
     var reqHtml = '';
     if(isMine){
       if(pend && pend[r.id]) reqHtml = '<span class="req-badge pending">⏳ Chờ duyệt</span>';
@@ -1099,6 +1106,16 @@
       + warnHtml
       + (reqHtml ? '<div class="hi-req">'+reqHtml+'</div>' : '')
       + '</div>';
+  }
+  /** Lead tự đi live ở kênh mình không quản lý: danh sách ca gần đây của mình, chỉ xem và gửi yêu cầu sửa. */
+  function renderOwnShifts(){
+    var card = $('ownCard'); if(!card) return;
+    var L = (state.ownShifts||[]).slice().sort(function(a,b){ return (b.date+b.start).localeCompare(a.date+a.start); }).slice(0,10);
+    card.style.display = (PERM.checkInFlow && L.length) ? '' : 'none'; if(!L.length) return;
+    var pend = pendingReqByShift();
+    $('ownList').innerHTML = L.map(function(r){ return '<div class="own-d">'+fmtDate(r.date)+' · '+esc(r.channel)+'</div>'+shiftItemHTML(r, false, pend); }).join('');
+    Array.prototype.forEach.call($('ownList').querySelectorAll('[data-photo]'),function(b){ b.onclick = function(){ viewPhotos(b.getAttribute('data-photo'), b.getAttribute('data-ps')==='1', b.getAttribute('data-pe')==='1'); }; });
+    Array.prototype.forEach.call($('ownList').querySelectorAll('[data-req]'), function(b){ b.onclick = function(){ openReqForm(b.getAttribute('data-req')); }; });
   }
   function renderHistory(){
     var rows = getFiltered(); // đã sort giảm dần theo ngày+giờ
@@ -3913,7 +3930,8 @@
     if($('nu_channelLabel')){
       $('nu_channelLabel').textContent = r==='lead' ? 'Kênh phụ trách (chọn nhiều)' : 'Kênh được làm (chọn nhiều)';
     }
-    $('nu_staffWrap').style.display = (r==='staff') ? '' : 'none';
+    $('nu_staffWrap').style.display = (r==='staff' || r==='lead') ? '' : 'none';
+    $('nu_staffLbl').textContent = r==='lead' ? 'Gắn với nhân sự (tuỳ chọn, để Lead tự check-in khi đi live)' : 'Gắn với nhân sự';
     // Quyền Lead Live (kênh quản lý) chỉ áp cho Nhân viên; Lead không gán được
     if($('nu_managedWrap')) $('nu_managedWrap').style.display = (r==='staff' && !PERM.usersLimited) ? '' : 'none';
   }
@@ -3979,7 +3997,7 @@
       var mine = {}; String(u.channel).split('|').forEach(function(c){ mine[c.trim().toLowerCase()] = true; });
       Array.prototype.forEach.call($('nu_channel').querySelectorAll('input'), function(c){ c.checked = !!mine[c.value.toLowerCase()]; });
     }
-    if(u.role === 'staff'){ $('nu_staff').value = u.staff; }
+    if(u.role === 'staff' || u.role === 'lead'){ $('nu_staff').value = u.staff || ''; }
     if($('nu_newStaff')) $('nu_newStaff').value = '';
     if($('nu_managed')){
       var mng = {}; String(u.managed||'').split('|').forEach(function(c){ mng[c.trim().toLowerCase()] = true; });
@@ -4357,8 +4375,9 @@
     // Chỉ nhận ca đang mở ĐÚNG TÊN mình (khớp bỏ dấu), KHÔNG vớ ca người khác.
     var nm = normName(AUTH.staff);
     if(!nm) return null;
-    for(var i=0;i<state.records.length;i++){
-      var r = state.records[i];
+    var all = state.records.concat(state.ownShifts||[]);
+    for(var i=0;i<all.length;i++){
+      var r = all[i];
       if(r.open && normName(r.name) === nm) return r;
     }
     return null;
@@ -4368,7 +4387,7 @@
     // Nhân viên có thể check-in vào bất kỳ kênh nào; kênh sẽ tự được ghi vào tài khoản.
     // Nhân viên & Lead Live có thể check-in vào bất kỳ kênh nào (làm việc ở kênh khác kênh quản lý)
     if($('ci_channel')){
-      var allowed = state.channels;
+      var allowed = state.clockChannels || state.channels;
       var opts = '<option value="">— Chọn kênh —</option>' +
         allowed.map(function(n){ return '<option value="'+esc(n)+'">'+esc(n)+'</option>'; }).join('');
       var cur = $('ci_channel').value;
@@ -4466,7 +4485,7 @@
   function renderSwitch_(open){
     open = open || myOpenShift(); if(!open) return;
     var sel = $('sw_channel'), cur = sel.value;
-    sel.innerHTML = '<option value="">— Chọn kênh —</option>'+(state.channels||[]).map(function(c){ return '<option value="'+esc(c)+'">'+esc(c)+(c===open.channel?' (kênh đang làm)':'')+'</option>'; }).join('');
+    sel.innerHTML = '<option value="">— Chọn kênh —</option>'+(state.clockChannels||state.channels||[]).map(function(c){ return '<option value="'+esc(c)+'">'+esc(c)+(c===open.channel?' (kênh đang làm)':'')+'</option>'; }).join('');
     sel.value = cur; if(!$('sw_position').value) $('sw_position').value = open.position;
     var same = swOn && sel.value === open.channel;
     $('swBox').style.display = swOn ? '' : 'none';
