@@ -91,15 +91,31 @@
     });
     return o;
   }
+  /** Gom phiên thành từng ĐỢT live (các phiên cách nhau dưới 3 tiếng). Ngày sale phiên chạy xuyên đêm nên so theo đợt mới đúng, không so theo ngày.
+   *  Mỗi ca Host thuộc đợt trùng giờ nhiều nhất. full = đã có đủ số TikTok và mọi ca Host trong đợt đã check-out. */
+  function blocks(X, OH, sessions, ranges) {
+    var B = [];
+    sessions.slice().sort(function (a, b) { return a.s - b.s; }).forEach(function (q) { var b = B[B.length - 1]; if (b && q.s - b.e < 180) { b.e = Math.max(b.e, q.e); b.tk += q.g; } else B.push({ s: q.s, e: q.e, tk: q.g, h: [] }); });
+    X.forEach(function (x) { var best = null, m = 0; B.forEach(function (b) { var ov = Math.min(x.e, b.e) - Math.max(x.s, b.s); if (ov > m) { m = ov; best = b; } }); x.b = best; if (best && x.host && x.d > 0) best.h.push(x); });
+    B.forEach(function (b) {
+      b.day = isoOf(b.s); b.sys = hostTotal(b.h);
+      b.full = rangeOf(ranges, b.day).some(function (x) { return x.cut == null || b.e < x.cut - 2; }) && !OH.some(function (o) { return o.s < b.e && o.e > b.s; });
+      b.match = b.full && b.tk > 0 && b.sys / b.tk > 0.8 && b.sys / b.tk < 1.25;
+    });
+    return B;
+  }
   /**
    * shifts: ca của 1 kênh (gồm cả ca ngày liền kề); sessions: phiên TikTok của kênh; ranges: [{from,to,cut}]; inScope(ngày) => có xét không.
-   * Trả về: issues (ca lệch), gaps (phiên không có Host), days (tổng ngày lệch), sys/tk (tổng GMV hai bên, chỉ tính ngày đã có số), checked, skipped.
+   * Trả về: issues (ca lệch), gaps (phiên không có Host), days (cả đợt live lệch mà không rõ ca nào), sys/tk (tổng GMV hai bên, chỉ tính đợt live đã đủ số), checked, skipped.
    */
   function reconcile(shifts, sessions, ranges, inScope) {
-    var X = prep(shifts, ranges), out = { issues: [], gaps: [], days: [], sys: 0, tk: 0, checked: 0, skipped: 0 }, badDay = {}, skipDay = {};
+    var X = prep(shifts, ranges), out = { issues: [], gaps: [], days: [], sys: 0, tk: 0, checked: 0, skipped: 0 };
+    // ca Host chưa check-out coi như còn làm tới 12 tiếng sau giờ vào, để không báo nhầm phiên đang live
+    var OH = shifts.filter(function (r) { return r.open && r.start && /host/i.test(r.position); }).map(function (r) { var s = absDay(r.date) + hm(r.start); return { s: s, e: s + 720 }; });
+    var B = blocks(X, OH, sessions, ranges);
     X.forEach(function (x) {
       if (!inScope(x.r.date)) return;
-      if (!x.ok) { out.skipped++; skipDay[x.r.date] = 1; return; }
+      if (!x.ok) { out.skipped++; return; }
       out.checked++; if (x.d <= 0) return;
       var o = est(x, sessions), ratio = o.exp > 0 ? x.g / o.exp : (x.g > 0 ? 99 : 1), diff = Math.abs(x.g - o.exp), kind = '', sev = 1;
       // Người khác cùng kênh, cùng giờ ghi gần bằng nhau -> nhiều khả năng là đơn dồn thật, nới ngưỡng
@@ -109,28 +125,25 @@
       });
       if (o.cov < 15 && (x.d >= 30 || (!o.cap && x.g > 0))) { kind = 'nolive'; sev = 2; }
       else if (x.g > o.cap * 1.15 + 1e6) { kind = 'over'; sev = 2; }
+      else if (agree && x.b && x.b.match) kind = ''; // cả đợt khớp TikTok và người làm cùng ghi giống nhau: giờ cao điểm/thấp điểm thật
       else if (diff >= MIN_DIFF && ratio > (agree ? 3 : 2)) kind = 'high';
       else if (diff >= MIN_DIFF && ratio < (agree ? 0.25 : 0.4)) kind = 'low';
-      else if (o.cov < x.d * 0.6 && x.d - o.cov >= 60) kind = 'short';
-      if (kind) { out.issues.push({ r: x.r, kind: kind, sev: sev, g: x.g, exp: Math.round(o.exp), cap: o.cap, cov: Math.round(o.cov), dur: x.d, ss: o.ss }); badDay[x.r.date] = 1; }
+      if (!kind && o.cov < x.d * 0.6 && x.d - o.cov >= 60) kind = 'short';
+      if (kind) { out.issues.push({ r: x.r, kind: kind, sev: sev, g: x.g, exp: Math.round(o.exp), cap: o.cap, cov: Math.round(o.cov), dur: x.d, ss: o.ss }); if (x.b) x.b.bad = 1; }
     });
     // phiên live không có Host nào chấm công
     var H = X.filter(function (x) { return x.host && x.d > 0; });
-    var openHost = shifts.filter(function (r) { return r.open && /host/i.test(r.position); }).map(function (r) { return absDay(r.date) + hm(r.start); });
     sessions.forEach(function (q) {
       var day = isoOf(q.s); if (!inScope(day)) return;
-      var at = q.s, L = H.filter(function (x) { return x.e > q.s && x.s < q.e; }).sort(function (a, b) { return a.s - b.s; });
-      var push = function (a, b) { if (b - a >= 45 && !openHost.some(function (s) { return s < b; })) { out.gaps.push({ day: day, s: a, e: b, q: q }); badDay[day] = 1; } };
+      var at = q.s, L = H.concat(OH).filter(function (x) { return x.e > q.s && x.s < q.e; }).sort(function (a, b) { return a.s - b.s; });
+      var push = function (a, b) { if (b - a >= 45) { out.gaps.push({ day: isoOf(a), s: a, e: b, q: q }); B.forEach(function (k) { if (q.s >= k.s && q.e <= k.e) k.bad = 1; }); } };
       L.forEach(function (x) { if (x.s > at) push(at, x.s); at = Math.max(at, x.e); }); if (at < q.e) push(at, q.e);
     });
-    // tổng từng ngày
-    var D = {};
-    H.forEach(function (x) { if (inScope(x.r.date) && x.ok) (D[x.r.date] = D[x.r.date] || { h: [], g: 0 }).h.push(x); });
-    sessions.forEach(function (q) { var d = isoOf(q.s); if (inScope(d) && rangeOf(ranges, d).length) (D[d] = D[d] || { h: [], g: 0 }).g += q.g; });
-    Object.keys(D).sort().forEach(function (d) {
-      if (skipDay[d]) return; // ngày chưa đủ số thì không cộng vào tổng
-      var sys = hostTotal(D[d].h), tk = D[d].g; out.sys += sys; out.tk += tk;
-      if (!badDay[d] && Math.abs(sys - tk) >= 5e6 && Math.abs(sys - tk) > tk * 0.25) out.days.push({ day: d, sys: Math.round(sys), tk: Math.round(tk) });
+    // tổng từng đợt live
+    B.forEach(function (b) {
+      if (!b.full || !inScope(b.day)) return;
+      out.sys += b.sys; out.tk += b.tk;
+      if (!b.bad && Math.abs(b.sys - b.tk) >= 5e6 && Math.abs(b.sys - b.tk) > b.tk * 0.25) out.days.push({ day: b.day, s: b.s, e: b.e, sys: Math.round(b.sys), tk: Math.round(b.tk) });
     });
     out.sys = Math.round(out.sys); out.tk = Math.round(out.tk);
     out.issues.sort(function (a, b) { return b.sev - a.sev || Math.abs(b.g - b.exp) - Math.abs(a.g - a.exp); });

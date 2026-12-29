@@ -1,34 +1,21 @@
-import { sql, ok, fail, authErr, denyErr, verifyToken, leadHasChannel, nowString, todayStr, timeStr } from "./lib.ts";
+import { sql, ok, fail, authErr, denyErr, verifyToken, leadHasChannel, nowString, todayStr } from "./lib.ts";
 
 const num = (v: unknown) => Number(v) || 0;
 
-/* Đối chiếu ca live với TikTok. Kênh có API lấy số tự động, kênh khác dùng file do lead/owner tải lên.
-   Khoá API nằm trong chamcong.app_config (live_api_key), không đặt trong mã nguồn. */
+/* Đối chiếu ca live với TikTok. Gooby Vietnam lấy số từ public.live_perf_api (hệ thống đồng bộ TikTok mỗi giờ, cùng nguồn với API chỉ số live);
+   kênh khác dùng file do lead/owner tải lên vì API chưa gồm shop Lazymom và Rouya. */
 const API_CHANNELS: Record<string, string> = { "Gooby Vietnam": "goobyvietnam" };
-const API_URL = "https://jnzeawdffiwnblrlwtgx.supabase.co/functions/v1/live-metrics-api";
 const absDay = (iso: string) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 60000;
 const isoOf = (abs: number) => new Date(abs * 60000).toISOString().slice(0, 10);
-const nowAbs = () => { const t = timeStr().split(":"); return absDay(todayStr()) + +t[0] * 60 + +t[1]; };
-const absOf = (s: string) => absDay(s) + +s.slice(11, 13) * 60 + +s.slice(14, 16); // "2026-12-28T06:11:39+07:00" đã là giờ VN
 const isDate = (s: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ""));
 
-const cache: Record<string, { at: number; v: any }> = {};
+/** Phiên đang live có end_time = 1970: coi như kết thúc ở lần cập nhật cuối, vì GMV cũng mới tính tới lúc đó. */
 async function apiSessions(kenh: string, from: string, to: string) {
-  const k = kenh + from + to, c = cache[k]; if (c && Date.now() - c.at < 10 * 60000) return c.v;
-  const cfg = await sql`select key,value from chamcong.app_config where key in ('live_api_key','live_api_url')`;
-  const o: Record<string, string> = {}; cfg.forEach((r: any) => (o[r.key] = String(r.value || "")));
-  if (!o.live_api_key) throw new Error("chưa cấu hình khoá API");
-  const out: any[] = [], now = nowAbs(); let page = 1, pages = 1, upd = 0;
-  do {
-    const r = await fetch(`${o.live_api_url || API_URL}?mode=phien&from=${from}&to=${to}&kenh=${encodeURIComponent(kenh)}&page=${page}&page_size=1000`, { headers: { "x-api-key": o.live_api_key }, signal: AbortSignal.timeout(20000) });
-    const j: any = await r.json(); if (!j.ok) throw new Error(j.error || "lỗi " + r.status);
-    j.data.forEach((x: any) => {
-      if (x.updated_at) upd = Math.max(upd, absOf(x.updated_at));
-      out.push([String(x.room_id), absOf(x.start_time), x.end_time ? absOf(x.end_time) : now, Math.round(num(x.gmv))]);
-    });
-    pages = num(j.total_pages) || 1;
-  } while (++page <= pages && page <= 20);
-  const v = { sessions: out, upd: upd || now }; cache[k] = { at: Date.now(), v }; return v;
+  const r = await sql`select room_id, floor(extract(epoch from start_time)/60)::int+420 s, floor(extract(epoch from case when end_time>=start_time then end_time else updated_at end)/60)::int+420 e,
+      coalesce(nullif(raw->'s'->'gmv'->>'amount','')::numeric,0) g
+    from public.live_perf_api where channel=${kenh} and start_time>=${from + "T00:00:00+07:00"}::timestamptz and start_time<${isoOf(absDay(to) + 1440) + "T00:00:00+07:00"}::timestamptz order by start_time`;
+  const u = await sql`select floor(extract(epoch from max(updated_at))/60)::int+420 u from public.live_perf_api where channel=${kenh}`;
+  return { sessions: r.map((x: any) => [String(x.room_id), num(x.s), Math.max(num(x.s), num(x.e)), Math.max(0, Math.round(num(x.g)))]), upd: num(u[0]?.u) };
 }
 
 /** Số TikTok của 1 tháng (lấy dư 1 ngày trước, để có phiên mở từ đêm hôm trước). */
@@ -50,7 +37,7 @@ export async function getLiveSessions(token: string, month: string) {
       try {
         const to = last < today ? last : today, a = await apiSessions(API_CHANNELS[c], prev, to);
         // Số API cập nhật mỗi giờ: ca của ngày chưa chốt số chỉ xét khi kết thúc trước lần cập nhật cuối.
-        by[c] = { channel: c, sessions: a.sessions, ranges: [{ from: prev, to, cut: to === today ? a.upd : null, src: "api" }] };
+        by[c] = { channel: c, sessions: a.sessions, ranges: [{ from: prev, to, cut: a.upd && a.upd < absDay(to) + 2880 ? a.upd : null, src: "api" }] };
       } catch (e) { apiError = (e as Error).message; }
     }
   }
