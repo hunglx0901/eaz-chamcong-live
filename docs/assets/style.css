@@ -691,3 +691,4 @@ body.ck-has-draft #toasts { bottom:96px; }
 .live-person .live-meta { flex-basis:100%; }
 .live-person .sh-code { margin-left:auto; }
 @media (max-width:560px){ .modal-req .row2 { grid-template-columns:1fr 1fr; gap:10px; } .modal-req .row2 .field { min-width:0; margin-bottom:0; } .modal-req .row2 input, .modal-req .row2 select { padding-left:10px; padding-right:8px; min-width:0; } }
+.rq-fixed { padding:11px 13px; font-size:15px; color:var(--text-dim); border:1px dashed var(--line); border-radius:11px; font-variant-numeric:tabular-nums; }

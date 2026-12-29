@@ -1015,8 +1015,9 @@
           <div class="req-modal-section">
             <div class="req-modal-section-title">Thời gian</div>
             <div class="rq-wrongday" id="rq_wrongDay" style="display:none;"></div>
+            <div class="rq-wrongday" id="rq_openHint" style="display:none;">Ca này chưa check-out. Nếu bạn quên, nhập ngày và giờ check-out thật rồi gửi, lead duyệt là ca được đóng.</div>
             <div class="row2 rq-time">
-              <div class="field"><label>Ngày check-in</label><input type="date" id="rq_date"></div>
+              <div class="field"><label>Ngày check-in</label><div class="rq-fixed" id="rq_dateView"></div><input type="hidden" id="rq_date"></div>
               <div class="field"><label>Giờ check-in</label><input type="time" id="rq_start"></div>
             </div>
             <div class="row2 rq-time">

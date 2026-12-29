@@ -676,7 +676,7 @@
     var c = String((r && r.createdAt)||''); if(!r || r.start !== '00:00' || c.slice(0,10) !== r.date) return '';
     return toMin(c.slice(11,16)) > 1425 ? addDays_(r.date, 1) : '';
   }
-  /* Bảng yêu cầu chưa có cột ngày, nên yêu cầu đổi ngày đi kèm trong ghi chú theo mẫu cố định bên dưới; khi duyệt, hệ thống đọc mẫu này để đổi ngày của ca. */
+  /* Form không còn cho nhân viên đổi ngày check-in. Giữ phần đọc mẫu này để duyệt đúng các yêu cầu đổi ngày đã gửi trước đó (ngày nằm ở đầu ghi chú). */
   var RE_DOI_NGAY = /^\[Đổi ngày ca: (\d{2})\/(\d{2})\/(\d{4}) → (\d{2})\/(\d{2})\/(\d{4})\]\s*/;
   function noteText_(s){ return String(s||'').replace(RE_DOI_NGAY, ''); }
   function reqDate_(q){
@@ -689,13 +689,13 @@
   var _rqOutTouched = false;
   function rqTimes_(){
     var x = { date:$('rq_date').value, start:$('rq_start').value, outDate:$('rq_outDate').value, end:$('rq_end').value, err:'', min:null };
-    if(!x.date || !x.start){ x.err = 'Nhập ngày và giờ check-in.'; return x; }
+    if(!x.start){ x.err = 'Nhập giờ check-in.'; return x; }
     if(!x.end){ x.err = 'Nhập giờ check-out.'; return x; }
     if(!x.outDate){ x.err = 'Nhập ngày check-out.'; return x; }
     x.min = Math.round((Date.parse(x.outDate+'T00:00:00Z') - Date.parse(x.date+'T00:00:00Z'))/60000) + toMin(x.end) - toMin(x.start);
-    if(x.date > todayVN_()) x.err = 'Ngày check-in không được ở tương lai.';
-    else if(x.min < 0) x.err = 'Check-out đang trước check-in. Kiểm tra lại ngày và giờ.';
-    else if(x.min >= 1440) x.err = 'Ca đang dài '+fmtDur(x.min/60)+'. Nếu cả ca làm trong ngày '+fmtDate(x.outDate)+' thì đổi cả ngày check-in.';
+    if(x.min < 0) x.err = 'Check-out đang trước giờ check-in ('+x.start+' ngày '+fmtDate(x.date)+'). Sửa lại giờ check-out.';
+    else if(x.min >= 1440) x.err = 'Ca đang dài '+fmtDur(x.min/60)+'. Kiểm tra lại ngày và giờ check-out.';
+    else if(x.outDate > todayVN_()) x.err = 'Ngày check-out đang ở tương lai. Kiểm tra lại giờ check-out.';
     return x;
   }
   function rqRefresh_(e){
@@ -722,16 +722,15 @@
         $('rq_channel').value = r.channel;
       }
     }
-    $('rq_date').value = r.date; $('rq_date').max = todayVN_();
+    $('rq_date').value = r.date; $('rq_dateView').textContent = fmtDMY_(r.date); // ngày check-in tự ghi lúc check-in, không cho sửa
+    $('rq_outDate').min = r.date; $('rq_outDate').max = addDays_(r.date, 1);
+    $('rq_openHint').style.display = r.open ? '' : 'none';
     $('rq_start').value = r.start || '';
     $('rq_end').value = r.open ? '' : (r.end||'');
     $('rq_outDate').value = r.open ? '' : outDate_(r.date, r.start, r.end); _rqOutTouched = false;
     var wd = wrongDay_(r);
     $('rq_wrongDay').style.display = wd ? '' : 'none';
-    if(wd){
-      $('rq_wrongDay').innerHTML = 'Bạn check-in lúc '+esc(String(r.createdAt).slice(11,16))+' ngày '+fmtDate(r.date)+', giờ vào được làm tròn thành 00:00 nên ca này phải là ngày <b>'+fmtDate(wd)+'</b>. <button type="button" class="btn-ghost" id="rq_fixDay">Đổi sang ngày '+fmtDate(wd)+'</button>';
-      $('rq_fixDay').onclick = function(){ $('rq_date').value = wd; _rqOutTouched = false; rqRefresh_(); };
-    }
+    if(wd) $('rq_wrongDay').innerHTML = 'Bạn check-in lúc '+esc(String(r.createdAt).slice(11,16))+' ngày '+fmtDate(r.date)+', giờ vào được làm tròn thành 00:00 nên ca này phải là ngày <b>'+fmtDate(wd)+'</b>. Nhắn lead mã ca <b>#'+shiftCode(r.id)+'</b> để đổi ngày.';
     $('rq_gmvStart').value = r.gmvStart ? fmtVND(r.gmvStart) : '';
     $('rq_gmvEnd').value = r.gmvEnd ? fmtVND(r.gmvEnd) : '';
     $('rq_note').value = noteText_(r.note);
@@ -744,10 +743,7 @@
     if(!r){ toast('Không tìm thấy ca.', true); return; }
     if(t.err){ toast(t.err, true); return; }
     var note = $('rq_note').value.trim(), oldNote = r.note || '';
-    if(t.date !== r.date){
-      note = ('[Đổi ngày ca: '+fmtDMY_(r.date)+' → '+fmtDMY_(t.date)+'] '+note).trim();
-      if(note === oldNote) note += ' (gửi lại)';
-    } else if(note === noteText_(oldNote).trim()) note = oldNote; // không đụng vào ghi chú
+    if(note === noteText_(oldNote).trim()) note = oldNote; // không đụng vào ghi chú
     var payload = {
       position: $('rq_position') ? $('rq_position').value : '',
       channel: $('rq_channel') ? $('rq_channel').value : '',
@@ -4577,7 +4573,7 @@
     if($('confirmModal')) $('confirmModal').addEventListener('click', function(e){ if(e.target === $('confirmModal')) closeConfirm(); });
     if($('photoModal')) $('photoModal').addEventListener('click', function(e){ if(e.target === $('photoModal')) $('photoModal').style.display = 'none'; });
     if($('rq_submit')) $('rq_submit').addEventListener('click', submitReqForm);
-    ['rq_date','rq_start','rq_outDate','rq_end'].forEach(function(id){ $(id).addEventListener('input', rqRefresh_); $(id).addEventListener('change', rqRefresh_); });
+    ['rq_start','rq_outDate','rq_end'].forEach(function(id){ $(id).addEventListener('input', rqRefresh_); $(id).addEventListener('change', rqRefresh_); });
     ['dm_date','dm_start','dm_end'].forEach(function(id){ $(id).addEventListener('input', dmDur_); $(id).addEventListener('change', dmDur_); });
     if($('rq_gmvStart')) $('rq_gmvStart').addEventListener('blur', function(e){ if(e.target.value) e.target.value = fmtVND(parseVND(e.target.value)); });
     if($('rq_gmvEnd')) $('rq_gmvEnd').addEventListener('blur', function(e){ if(e.target.value) e.target.value = fmtVND(parseVND(e.target.value)); });
