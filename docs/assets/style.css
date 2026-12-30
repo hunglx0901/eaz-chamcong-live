@@ -852,3 +852,58 @@ body.ck-has-draft #toasts { bottom:96px; }
   .al-table .al-st { position:static; box-shadow:none; margin-top:4px; }
   #tab-alerts .al-note { font-size:16px; }
 }
+
+/* ===== Bảng lương: lương cứng theo tháng ===== */
+#fixedView { padding-top:0; }
+.fx-bar { position:sticky; top:0; z-index:6; display:flex; align-items:center; flex-wrap:wrap; gap:12px 22px; padding:20px 0 12px; background:var(--card); border-radius:var(--radius) var(--radius) 0 0; }
+.fx-month { display:flex; align-items:center; gap:10px; font-size:13.5px; font-weight:600; color:var(--text-dim); }
+.fx-month input { width:200px; }
+.fx-total { display:flex; align-items:baseline; gap:10px; flex:1 1 240px; font-size:13px; color:var(--text-dim); font-variant-numeric:tabular-nums; }
+.fx-total b { font-size:21px; color:var(--text); }
+#fixedSaveBtn { width:auto; padding:12px 22px; }
+#fixedSaveBtn:disabled { background:var(--field); color:var(--text-dim); box-shadow:none; cursor:default; transform:none; opacity:1; }
+.fx-state { margin-top:2px; padding:10px 14px; border-radius:11px; font-size:13.5px; line-height:1.5; }
+.fx-state.warn { background:#fff4e0; color:#7a4a00; } .fx-state.lock { background:var(--field); color:var(--text-dim); }
+.fx-filter { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px 14px; margin:16px 0 12px; }
+#fixedSalarySearch { width:240px; padding:10px 14px; font-size:14px; }
+.fx-scroll { max-height:max(460px, calc(100vh - 250px)); overflow:auto; border:1px solid var(--line); border-radius:12px; background:#fff; }
+.fx-table { table-layout:fixed; min-width:900px; }
+.fx-table thead th { position:sticky; top:0; z-index:3; background:#fff; }
+.fx-table td { padding:7px 10px; background:#fff; border-bottom:none; white-space:normal; }
+.fx-table tr:hover td { background:#fff; }
+.fx-table tr.fx-first td { border-top:1px solid var(--line); padding-top:11px; }
+.fx-table tbody tr:first-child td { border-top:none; }
+.fx-table tr:last-child td { padding-bottom:12px; }
+.fx-table th.fx-who { width:25%; } .fx-table th.fx-ch { width:20%; } .fx-table th.fx-amt { width:19%; } .fx-table th.fx-act { width:132px; }
+.fx-table td.fx-who { vertical-align:top; padding:12px 12px 12px 16px; font-size:14.5px; line-height:1.4; }
+.fx-table th.fx-who { padding-left:16px; }
+.fx-role { font-size:12.5px; color:var(--text-dim); }
+.fx-sum { margin-top:5px; font-size:13px; font-weight:600; color:var(--text); font-variant-numeric:tabular-nums; }
+.fx-tag { display:inline-block; padding:1px 8px; border-radius:999px; background:var(--field); color:var(--text-dim); font-size:11.5px; font-weight:600; }
+.fx-table input, .fx-table select { width:100%; box-sizing:border-box; height:44px; padding:0 13px; border-radius:10px; font-size:14.5px; }
+.fx-table select.bad { border-color:#d6356e; background:#fff3f6; }
+.fx-table input:disabled, .fx-table select:disabled { opacity:1; color:var(--text); background:none; border-color:transparent; -webkit-text-fill-color:currentColor; cursor:default; }
+.fx-table select:disabled { appearance:none; -webkit-appearance:none; } .fx-table input:disabled::placeholder { color:transparent; -webkit-text-fill-color:transparent; }
+.fx-money { position:relative; } .fx-money span { position:absolute; right:13px; top:50%; transform:translateY(-50%); color:var(--text-dim); font-size:14px; pointer-events:none; }
+.fx-money input { padding-right:30px; text-align:right; font-size:16px; font-weight:700; font-variant-numeric:tabular-nums; }
+.fx-table td.fx-act { white-space:nowrap; text-align:right; }
+.fx-add, .fx-del { height:36px; border:none; border-radius:9px; font-family:inherit; cursor:pointer; }
+.fx-add { padding:0 11px; background:#f1ebff; color:#6236c2; font-size:13px; font-weight:700; } .fx-add:hover { background:#e3d7ff; }
+.fx-del { width:34px; margin-left:4px; background:none; color:var(--text-dim); font-size:14px; } .fx-del:hover { background:#fde6ec; color:#b3244f; }
+.fx-add:focus-visible, .fx-del:focus-visible { outline:2px solid var(--accent-2); outline-offset:1px; }
+@media (max-width:860px){
+  /* Điện thoại: nút Lưu bám cạnh dưới màn hình */
+  #fixedView { display:flex; flex-direction:column; padding-top:18px; } .fx-bar { display:contents; } .fx-total { flex:none; margin:12px 0 4px; }
+  #fixedSaveBtn { order:9; position:sticky; bottom:12px; z-index:5; margin-top:14px; }
+  #fixedSaveBtn:disabled { display:none; }
+  .fx-month, .fx-month input, #fixedSaveBtn, #fixedSalarySearch, .fx-filter .seg { width:100%; }
+  .fx-filter .seg button { flex:1; padding:9px 6px; }
+  .fx-scroll { max-height:none; overflow:visible; border:none; border-radius:0; }
+  .fx-table { min-width:0; } .fx-table, .fx-table tbody { display:block; } .fx-table thead { display:none; }
+  .fx-table tr { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:4px 0 10px; }
+  .fx-table tr.fx-first { padding-top:14px; border-top:1px solid var(--line); }
+  .fx-table tr td, .fx-table tr.fx-first td, .fx-table tr:last-child td { display:block; padding:0; border:none; }
+  .fx-table td.fx-who { flex:1 0 100%; } .fx-table td.fx-ch, .fx-table td.fx-amt { flex:1 1 calc(50% - 8px); min-width:0; } .fx-table td.fx-note { flex:1 1 50%; min-width:0; } .fx-table td.fx-act { flex:none; }
+  .fx-table tr td.fx-act:empty { display:none; }
+  .fx-table input, .fx-table select { font-size:16px; }
+}

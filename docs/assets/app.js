@@ -93,7 +93,7 @@
   function doLogout(expired){
     try { localStorage.removeItem('eaz_token'); } catch(e){}
     AUTH = { token:null, role:null, channel:'', staff:'', username:'' }; state.ownShifts = []; state.clockChannels = null;
-    TK = { data:{}, months:{}, local:null, loading:false, up:'', apiErr:'' }; ALS = newALS_();
+    TK = { data:{}, months:{}, local:null, loading:false, up:'', apiErr:'' }; ALS = newALS_(); FX = newFX_();
     showLogin(expired ? 'Phiên đã hết hạn, đăng nhập lại nhé.' : '');
   }
   function changeMyPasswordUI(){
@@ -301,14 +301,8 @@
     Array.prototype.forEach.call(document.querySelectorAll('#channelList .staff-chip'), function(c){
       c.style.display = (!q || c.textContent.toLowerCase().indexOf(q)>=0) ? '' : 'none'; });
   }
-  function applyFixedSearch_(){
-    var q = ($('fixedSalarySearch')&&$('fixedSalarySearch').value||'').trim().toLowerCase();
-    Array.prototype.forEach.call(document.querySelectorAll('#fixedSalaryList .fixed-emp-card'), function(c){
-      c.style.display = (!q || (c.getAttribute('data-name')||'').toLowerCase().indexOf(q)>=0) ? '' : 'none'; });
-  }
   document.addEventListener('input', function(e){
     if(e.target && e.target.id==='channelSearch') applyChanSearch_();
-    if(e.target && e.target.id==='fixedSalarySearch') applyFixedSearch_();
   });
   function renderChannelList(){
     var el = $('channelList');
@@ -3757,9 +3751,8 @@
   }
 
   /* ===================== LƯƠNG CỨNG THEO THÁNG (Owner) — subtab "Lương cứng" =====================
-   * Container HTML có sẵn: #payView-fixed > #fixedMonth, #fixedSaveBtn, #fixedSalaryList
-   * Mỗi nhân sự lương cứng ACTIVE hiện 1 card (.fixed-emp-card): tên+vai trò+tổng, danh sách
-   * dòng theo kênh (.fixed-chan-row), và 1 dropdown "+ Thêm kênh" (.fixed-add-chan-select).
+   * Bảng nhập liệu trong #fixedView: mỗi nhân sự 1 dòng, làm nhiều kênh thì mỗi kênh 1 dòng.
+   * Bấm Lưu là thay toàn bộ lương cứng của tháng, nên mọi dòng đã lưu đều phải hiện trong bảng.
    */
   /** Trả về tháng liền trước dạng "yyyy-MM". */
   function prevMonthStr(m){
@@ -3771,146 +3764,161 @@
     return y + '-' + ('0'+mo).slice(-2);
   }
 
-  function renderFixedSalaryMonth(){
-    if(AUTH.role !== 'owner') return;
-    var month = $('fixedMonth') ? $('fixedMonth').value : '';
-    if(!month){ if($('fixedMonth')){ $('fixedMonth').value = curMonthStr(); month = curMonthStr(); } }
-    if(!month) return;
-    google.script.run.withSuccessHandler(function(sres){
-      if(authGate(sres)) return;
-      state.luongCungStaff = (sres && sres.success) ? (sres.data||[]).filter(function(s){ return s.status==='active'; }) : [];
-      google.script.run.withSuccessHandler(function(res){
-        if(authGate(res)) return;
-        if(!res || !res.success){ toast((res && res.error) || 'Không tải được lương cứng.', true); return; }
-        var data = res.data || [];
-        if(data.length){
-          // Tháng này đã có dữ liệu đã lưu -> hiển thị đúng như đã lưu
-          renderFixedSalaryCards(data, false);
-          return;
-        }
-        // Tháng này CHƯA có gì -> lấy mặc định từ tháng trước để xem trước, chưa lưu
-        var prevMonth = prevMonthStr(month);
-        if(!prevMonth){ renderFixedSalaryCards([], false); return; }
-        google.script.run
-          .withSuccessHandler(function(pres){
-            if(authGate(pres)) return;
-            var prevData = (pres && pres.success) ? (pres.data||[]) : [];
-            renderFixedSalaryCards(prevData, prevData.length > 0);
-          })
-          .withFailureHandler(function(){ renderFixedSalaryCards([], false); })
-          .getLuongCungByMonth(AUTH.token, prevMonth);
-      }).withFailureHandler(onFailure).getLuongCungByMonth(AUTH.token, month);
-    }).withFailureHandler(onFailure).listLuongCungStaff(AUTH.token);
+  /* FX: dữ liệu đang sửa. people = [{ name, role, off, items:[{ channel, amount, note }] }], mỗi item là 1 dòng.
+   * copied = tháng chưa lưu, đang lấy sẵn số tháng trước; locked = tháng đã chốt, chỉ xem. */
+  function newFX_(){ return { month:'', people:[], copied:'', locked:false, dirty:false, view:'', bad:null, req:0 }; }
+  var FX = newFX_();
+  function fxHas_(it){ return !!(it.amount || it.note); }
+  function fxSum_(p){ return p.items.reduce(function(s, it){ return s + (Number(it.amount)||0); }, 0); }
+  function fxLabel_(m){ return m.slice(5)+'/'+m.slice(0,4); }
+
+  /** Mở tab: đang sửa dở tháng này thì giữ nguyên, không tải đè lên. */
+  function renderFixedSalaryMonth(force){
+    if(AUTH.role !== 'owner' || !$('fixedMonth')) return;
+    if(!$('fixedMonth').value) $('fixedMonth').value = curMonthStr();
+    var month = $('fixedMonth').value;
+    if(force !== true && FX.dirty && FX.month === month){ fxRender_(); return; }
+    var req = FX.req + 1, got = {}, tk = AUTH.token; FX.req = req;
+    if(FX.month !== month) $('fixedSalaryList').innerHTML = '<div class="empty">Đang tải lương cứng tháng '+fxLabel_(month)+'…</div>';
+    var fail = function(msg){ if(FX.req !== req) return; $('fixedSalaryList').innerHTML = '<div class="empty">Không tải được lương cứng. <button type="button" class="btn-ghost" data-fxreload="1">Tải lại</button></div>'; toast(msg || 'Không tải được lương cứng.', true); FX.month = ''; };
+    var show = function(rows, copied){
+      var by = {}, people = [];
+      rows.forEach(function(r){ var k = normName(r.name); (by[k] = by[k] || []).push({ channel:r.channel, amount:Number(r.amount)||0, note:r.note||'' }); });
+      got.staff.forEach(function(x){
+        var k = normName(x.name), its = by[k], off = x.status !== 'active'; delete by[k];
+        if(!its && got.lock) return; // tháng đã chốt: chỉ hiện người có lương
+        if(off && (!its || copied)) return; // đã nghỉ: chỉ hiện ở tháng có lương đã lưu, để bấm Lưu không làm mất
+        people.push({ name:x.name, role:x.role||'', off:off, items:its||[] });
+      });
+      if(!copied) Object.keys(by).forEach(function(k){ var r = rows.filter(function(x){ return normName(x.name) === k; })[0]; people.push({ name:r.name, role:'', off:true, items:by[k] }); });
+      people.forEach(function(p){ p.first = p.items.length ? 0 : 1; }); people.sort(function(m, n){ return m.first - n.first || m.name.localeCompare(n.name, 'vi'); });
+      FX = { month:month, people:people, copied:copied, locked:!!got.lock, dirty:false, view:FX.view, bad:null, req:req };
+      fxRender_();
+    };
+    var step = function(k, pick){ return function(res){
+      if(FX.req !== req || tk !== AUTH.token) return; if(authGate(res)) return;
+      if(!res || !res.success){ fail(res && res.error); return; }
+      got[k] = pick(res); if(!('staff' in got) || !('rows' in got) || !('lock' in got)) return;
+      var prev = prevMonthStr(month);
+      if(got.rows.length || got.lock || !prev){ show(got.rows, ''); return; }
+      google.script.run.withSuccessHandler(function(r){ if(FX.req !== req || tk !== AUTH.token) return; if(authGate(r)) return; var L = r && r.success ? r.data||[] : []; show(L, L.length ? prev : ''); })
+        .withFailureHandler(function(){ if(FX.req === req) show([], ''); }).getLuongCungByMonth(tk, prev);
+    }; };
+    var err = function(){ fail(); };
+    google.script.run.withSuccessHandler(step('staff', function(r){ return r.data||[]; })).withFailureHandler(err).listLuongCungStaff(tk);
+    google.script.run.withSuccessHandler(step('rows', function(r){ return r.data||[]; })).withFailureHandler(err).getLuongCungByMonth(tk, month);
+    google.script.run.withSuccessHandler(step('lock', function(r){ return r.lock; })).withFailureHandler(err).getMonthLockStatus(tk, month);
   }
-  function fixedChanRowHTML(r){
-    r = r || {};
-    return '<div class="fixed-chan-row" data-chan="'+esc(r.channel||'')+'">'
-      + '<span class="fixed-chan-name"><span class="dot" style="background:'+channelColor(r.channel)+'"></span>'+esc(r.channel)+'</span>'
-      + '<input type="text" inputmode="numeric" class="numfmt fixed-chan-amount" value="'+fmtThousand(r.amount||0)+'">'
-      + '<input type="text" class="fixed-chan-note" value="'+esc(r.note||'')+'" placeholder="Ghi chú">'
-      + '<button class="fixed-remove-btn" type="button">✕</button>'
-      + '</div>';
+  function fxVisible_(){
+    var q = normName($('fixedSalarySearch') ? $('fixedSalarySearch').value : '');
+    return FX.people.filter(function(p){
+      var has = p.items.some(fxHas_);
+      if(FX.view === 'co' && !has) return false; if(FX.view === 'chua' && has) return false;
+      return !q || normName(p.name+' '+p.role).indexOf(q) >= 0;
+    });
   }
-  /** copiedFromPrev=true khi dữ liệu đang hiện là MẶC ĐỊNH lấy từ tháng trước (chưa lưu cho tháng này). */
-  function renderFixedSalaryCards(monthData, copiedFromPrev){
-    var el = $('fixedSalaryList'); if(!el) return;
-    if(!state.luongCungStaff.length){
-      el.innerHTML = '<div class="card"><div class="empty"><div class="big">💼</div>Chưa có nhân sự lương cứng đang hoạt động. Thêm ở tab <b>Quản lý</b>.</div></div>';
-      return;
+  function fxRowHTML_(p, pi, it, i, n){
+    var ro = FX.locked, dis = ro ? ' disabled' : '', used = {}, bad = FX.bad && FX.bad.p === pi && FX.bad.i === i;
+    p.items.forEach(function(x, j){ if(j !== i && x.channel) used[x.channel] = 1; });
+    var ch = (state.channels||[]).filter(function(c){ return !used[c]; }); if(it.channel && ch.indexOf(it.channel) < 0) ch.unshift(it.channel);
+    var who = p.name+(n > 1 ? ', dòng '+(i+1) : '');
+    return '<tr class="'+(i === 0 ? 'fx-first' : '')+(p.off ? ' fx-off' : '')+'" data-p="'+pi+'" data-i="'+i+'">'
+      + (i === 0 ? '<td class="fx-who" rowspan="'+n+'"><b>'+esc(p.name)+'</b>'+(p.off ? ' <span class="fx-tag">Đã nghỉ</span>' : '')+(p.role ? '<div class="fx-role">'+esc(p.role)+'</div>' : '')+(n > 1 ? '<div class="fx-sum">Tổng <span data-fxsum="'+pi+'">'+fmtVND(fxSum_(p))+'</span>đ</div>' : '')+'</td>' : '')
+      + '<td class="fx-ch"><select data-fx="channel" aria-label="Kênh của '+esc(who)+'"'+(bad ? ' class="bad"' : '')+dis+'><option value="">Chọn kênh…</option>'+ch.map(function(c){ return '<option value="'+esc(c)+'"'+(c === it.channel ? ' selected' : '')+'>'+esc(c)+'</option>'; }).join('')+'</select></td>'
+      + '<td class="fx-amt"><div class="fx-money"><input type="text" inputmode="numeric" class="numfmt" data-fx="amount" value="'+(it.amount ? fmtThousand(it.amount) : '')+'" placeholder="0" aria-label="Lương cứng của '+esc(who)+'"'+dis+'><span>đ</span></div></td>'
+      + '<td class="fx-note"><input type="text" data-fx="note" value="'+esc(it.note)+'" placeholder="Ghi chú" aria-label="Ghi chú của '+esc(who)+'"'+dis+'></td>'
+      + '<td class="fx-act">'+(ro ? '' : (i === n-1 ? '<button type="button" class="fx-add" data-fxadd="1" title="Thêm một kênh cho '+esc(p.name)+'">+ Kênh</button>' : '')
+        + (n > 1 || it.channel || fxHas_(it) ? '<button type="button" class="fx-del" data-fxdel="1" title="Xoá dòng này" aria-label="Xoá dòng '+esc(it.channel||'này')+' của '+esc(p.name)+'">✕</button>' : ''))+'</td></tr>';
+  }
+  function fxRender_(){
+    var el = $('fixedSalaryList'); if(!el || !FX.month) return;
+    FX.people.forEach(function(p){ if(!p.items.length) p.items.push({ channel:'', amount:0, note:'' }); });
+    var L = fxVisible_(), old = el.querySelector('.fx-scroll'), top = old ? old.scrollTop : 0;
+    if(!FX.people.length) el.innerHTML = '<div class="empty"><div class="big">💼</div>Chưa có nhân sự lương cứng đang hoạt động. Thêm ở tab <b>Quản lý</b>.</div>';
+    else if(!L.length) el.innerHTML = '<div class="empty">Không có nhân sự nào khớp bộ lọc.</div>';
+    else {
+      el.innerHTML = '<div class="fx-scroll"><table class="fx-table"><thead><tr><th class="fx-who">Nhân sự</th><th class="fx-ch">Kênh</th><th class="fx-amt">Lương cứng</th><th class="fx-note">Ghi chú</th><th class="fx-act"></th></tr></thead><tbody>'
+        + L.map(function(p){ var pi = FX.people.indexOf(p); return p.items.map(function(it, i){ return fxRowHTML_(p, pi, it, i, p.items.length); }).join(''); }).join('')+'</tbody></table></div>';
+      el.querySelector('.fx-scroll').scrollTop = top;
     }
-    var banner = copiedFromPrev
-      ? '<div class="cfg-empty-hint" style="margin-bottom:14px;">💡 Tháng này chưa có dữ liệu — đang hiển thị <b>mặc định lấy từ tháng trước</b>. Chỉnh sửa nếu cần rồi bấm <b>Lưu lương cứng tháng</b> để áp dụng cho tháng này.</div>'
-      : '';
-    var byName = {};
-    monthData.forEach(function(r){
-      var k = String(r.name).toLowerCase();
-      (byName[k] = byName[k] || []).push(r);
+    fxHead_();
+  }
+  /** Thanh trên cùng: tổng tiền, số người theo bộ lọc, trạng thái đã lưu hay chưa. */
+  function fxHead_(){
+    var has = FX.people.filter(function(p){ return p.items.some(fxHas_); }).length, all = FX.people.length, tot = FX.people.reduce(function(s, p){ return s + fxSum_(p); }, 0);
+    $('fixedTotal').innerHTML = '<b>'+fmtVND(tot)+'đ</b><span>'+has+' người có lương cứng</span>';
+    var N = { '':all, co:has, chua:all-has }, T = { '':'Tất cả', co:'Có lương', chua:'Chưa nhập' };
+    Array.prototype.forEach.call(document.querySelectorAll('#fixedView [data-fxview]'), function(b){ var v = b.getAttribute('data-fxview'); b.textContent = T[v]+' ('+N[v]+')'; b.setAttribute('aria-pressed', v === FX.view); });
+    var st = $('fixedState'), m = fxLabel_(FX.month), txt = '', cls = '';
+    if(FX.locked){ txt = '🔒 Tháng '+m+' đã chốt lương nên chỉ xem được. Muốn sửa thì mở chốt ở mục <b>Kết quả</b>.'; cls = 'lock'; }
+    else if(FX.copied) { txt = '<b>Tháng '+m+' chưa lưu lương cứng</b> nên bảng lương tháng này chưa tính khoản này. Bên dưới là số tháng '+fxLabel_(FX.copied)+' lấy sẵn'+(FX.dirty ? ', kèm phần bạn vừa sửa' : '')+'. Kiểm tra rồi bấm Lưu.'; cls = 'warn'; }
+    else if(FX.dirty){ txt = 'Có thay đổi chưa lưu.'; cls = 'warn'; }
+    st.innerHTML = txt; st.className = 'fx-state '+cls; st.style.display = txt ? '' : 'none';
+    $('fixedSaveBtn').style.display = FX.locked ? 'none' : ''; $('fixedSaveBtn').disabled = !(FX.dirty || FX.copied);
+    $('fixedSaveBtn').textContent = 'Lưu lương cứng tháng '+Number(FX.month.slice(5));
+  }
+  function fxAt_(e){ var tr = e.target.closest('tr[data-p]'); if(!tr) return null; var p = +tr.getAttribute('data-p'), i = +tr.getAttribute('data-i'); return { tr:tr, p:p, i:i, person:FX.people[p], it:FX.people[p] && FX.people[p].items[i] }; }
+  function fxFocus_(p, i, f){ var t = document.querySelector('#fixedSalaryList tr[data-p="'+p+'"][data-i="'+i+'"] [data-fx="'+f+'"]'); if(t){ t.focus({ preventScroll:true }); t.scrollIntoView({ block:'nearest' }); } }
+  function fxEdit_(e){
+    var f = e.target.getAttribute && e.target.getAttribute('data-fx'), x = f && fxAt_(e); if(!x || !x.it || FX.locked) return;
+    x.it[f] = f === 'amount' ? unfmtNum(e.target.value) : e.target.value; FX.dirty = true;
+    if(FX.bad && FX.bad.p === x.p && FX.bad.i === x.i && x.it.channel) FX.bad = null;
+    if(f === 'channel'){ fxRender_(); fxFocus_(x.p, x.i, 'channel'); return; }
+    var s = document.querySelector('#fixedSalaryList [data-fxsum="'+x.p+'"]'); if(s) s.textContent = fmtVND(fxSum_(x.person));
+    fxHead_();
+  }
+  function bindFixed_(){
+    if(!$('fixedView')) return;
+    var box = $('fixedSalaryList');
+    box.addEventListener('input', function(e){ if(e.target.tagName !== 'SELECT') fxEdit_(e); });
+    box.addEventListener('change', function(e){ if(e.target.tagName === 'SELECT') fxEdit_(e); });
+    box.addEventListener('focusin', function(e){ if(e.target.getAttribute('data-fx') === 'amount') e.target.select(); });
+    // Enter ở ô tiền: xuống ô tiền kế tiếp, nhập liên tục như Excel
+    box.addEventListener('keydown', function(e){
+      if(e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || !e.target.getAttribute('data-fx') || e.target.tagName === 'SELECT') return;
+      e.preventDefault(); var L = Array.prototype.slice.call(box.querySelectorAll('[data-fx="'+e.target.getAttribute('data-fx')+'"]')), n = L[L.indexOf(e.target) + (e.shiftKey ? -1 : 1)]; if(n) n.focus();
     });
-    el.innerHTML = banner + state.luongCungStaff.map(function(s){
-      var rows = byName[s.name.toLowerCase()] || [];
-      var total = rows.reduce(function(sum, r){ return sum + (Number(r.amount)||0); }, 0);
-      var rowsHtml = rows.length ? rows.map(fixedChanRowHTML).join('') : '<p class="hint" style="margin:4px 0 8px;">Chưa có kênh nào — chọn bên dưới để thêm.</p>';
-      var usedChans = {}; rows.forEach(function(r){ if(r.channel) usedChans[r.channel] = true; });
-      var addOpts = '<option value="">+ Thêm kênh…</option>' + (state.channels||[]).filter(function(c){ return !usedChans[c]; }).map(function(c){ return '<option value="'+esc(c)+'">'+esc(c)+'</option>'; }).join('');
-      return '<div class="fixed-emp-card" data-name="'+esc(s.name)+'">'
-        + '<div class="fixed-emp-head">'
-          + '<div><span class="fixed-emp-name">'+esc(s.name)+'</span>'+(s.role?('<span class="fixed-emp-role">'+esc(s.role)+'</span>'):'')+'</div>'
-          + '<div class="fixed-emp-total">'+fmtVND(total)+'đ</div>'
-        + '</div>'
-        + '<div class="fixed-chan-rows">'+rowsHtml+'</div>'
-        + '<select class="fixed-add-chan-select">'+addOpts+'</select>'
-        + '</div>';
-    }).join('');
-    bindFixedCardEvents();
-    applyFixedSearch_();
-  }
-  function bindFixedCardEvents(){
-    var el = $('fixedSalaryList'); if(!el) return;
-    Array.prototype.forEach.call(el.querySelectorAll('.fixed-emp-card'), function(card){
-      bindFixedCardRows(card);
-      var sel = card.querySelector('.fixed-add-chan-select');
-      if(sel) sel.onchange = function(){
-        var ch = sel.value; if(!ch) return;
-        var rowsWrap = card.querySelector('.fixed-chan-rows');
-        var hintEl = rowsWrap.querySelector('.hint'); if(hintEl) hintEl.remove();
-        rowsWrap.insertAdjacentHTML('beforeend', fixedChanRowHTML({channel:ch, amount:0, note:''}));
-        bindFixedRowRemove(rowsWrap.lastElementChild, card);
-        refreshFixedAddSelect(card);
-        sel.value = '';
-      };
+    box.addEventListener('click', function(e){
+      if(e.target.closest('[data-fxreload]')){ renderFixedSalaryMonth(true); return; }
+      var b = e.target.closest('[data-fxadd],[data-fxdel]'), x = b && fxAt_(e); if(!x || !x.person || FX.locked) return;
+      if(b.hasAttribute('data-fxadd')){ x.person.items.push({ channel:'', amount:0, note:'' }); fxRender_(); fxFocus_(x.p, x.person.items.length-1, 'channel'); return; }
+      if(x.it.channel || fxHas_(x.it)) FX.dirty = true;
+      x.person.items.splice(x.i, 1); FX.bad = null; fxRender_();
     });
-  }
-  function bindFixedCardRows(card){
-    Array.prototype.forEach.call(card.querySelectorAll('.fixed-chan-row'), function(row){
-      bindFixedRowRemove(row, card);
+    $('fixedView').addEventListener('click', function(e){ var b = e.target.closest('[data-fxview]'); if(b){ FX.view = b.getAttribute('data-fxview'); fxRender_(); } });
+    $('fixedSalarySearch').addEventListener('input', fxRender_);
+    $('fixedMonth').addEventListener('change', function(){
+      var m = this.value, inp = this; if(!m){ this.value = FX.month || curMonthStr(); return; }
+      if(!FX.dirty || m === FX.month){ renderFixedSalaryMonth(); return; }
+      inp.value = FX.month;
+      confirmDialog('Lương cứng tháng '+fxLabel_(FX.month)+' có thay đổi chưa lưu. Chuyển sang tháng '+fxLabel_(m)+' sẽ mất phần vừa sửa.', function(){ inp.value = m; renderFixedSalaryMonth(true); }, { okText:'Bỏ thay đổi, chuyển tháng', danger:true });
     });
-  }
-  function bindFixedRowRemove(row, card){
-    var b = row.querySelector('.fixed-remove-btn');
-    if(b) b.onclick = function(){ row.remove(); updateFixedCardTotal(card); refreshFixedAddSelect(card); };
-    var inp = row.querySelector('.fixed-chan-amount');
-    if(inp) inp.addEventListener('input', function(){ updateFixedCardTotal(card); });
-  }
-  function updateFixedCardTotal(card){
-    if(!card) return;
-    var total = 0;
-    Array.prototype.forEach.call(card.querySelectorAll('.fixed-chan-amount'), function(inp){ total += unfmtNum(inp.value); });
-    var totalEl = card.querySelector('.fixed-emp-total');
-    if(totalEl) totalEl.textContent = fmtVND(total)+'đ';
-  }
-  function refreshFixedAddSelect(card){
-    var used = {};
-    Array.prototype.forEach.call(card.querySelectorAll('.fixed-chan-row'), function(row){
-      var ch = row.getAttribute('data-chan'); if(ch) used[ch] = true;
-    });
-    var sel = card.querySelector('.fixed-add-chan-select');
-    if(!sel) return;
-    sel.innerHTML = '<option value="">+ Thêm kênh…</option>' + (state.channels||[]).filter(function(c){ return !used[c]; }).map(function(c){ return '<option value="'+esc(c)+'">'+esc(c)+'</option>'; }).join('');
+    $('fixedSaveBtn').addEventListener('click', saveFixedSalaryMonthUI);
+    window.addEventListener('beforeunload', function(e){ if(FX.dirty && AUTH.token){ e.preventDefault(); e.returnValue = ''; } });
   }
   function saveFixedSalaryMonthUI(){
-    var month = $('fixedMonth') ? $('fixedMonth').value : ''; if(!month) return;
-    var listEl = $('fixedSalaryList'); if(!listEl) return;
-    var items = [];
-    Array.prototype.forEach.call(listEl.querySelectorAll('.fixed-emp-card'), function(card){
-      var name = card.getAttribute('data-name');
-      Array.prototype.forEach.call(card.querySelectorAll('.fixed-chan-row'), function(row){
-        var ch = row.getAttribute('data-chan');
-        if(!ch) return;
-        var amount = unfmtNum(row.querySelector('.fixed-chan-amount').value);
-        var note = row.querySelector('.fixed-chan-note').value.trim();
-        items.push({ name: name, channel: ch, amount: amount, note: note });
-      });
-    });
-    overlay(true);
-    google.script.run.withSuccessHandler(function(res){
-      overlay(false);
-      if(authGate(res)) return;
-      if(!res||!res.success){ toast((res&&res.error)||'Lưu thất bại.', true); return; }
-      invalidatePayCache();
-      toast('Đã lưu lương cứng tháng.');
-      renderFixedSalaryMonth();
-      if($('tab-payroll') && $('tab-payroll').style.display!=='none') calcPayroll();
-    }).withFailureHandler(function(e){ overlay(false); onFailure(e); }).saveLuongCungBatch(AUTH.token, month, items);
+    if(!FX.month || FX.locked) return;
+    var items = [], bad = null;
+    FX.people.forEach(function(p, pi){ p.items.forEach(function(it, i){
+      var note = String(it.note||'').trim();
+      if(!it.channel){ if((it.amount || note) && !bad) bad = { p:pi, i:i, name:p.name }; return; }
+      if(it.amount || note) items.push({ name:p.name, channel:it.channel, amount:it.amount, note:note });
+    }); });
+    if(bad){ FX.bad = bad; FX.view = ''; $('fixedSalarySearch').value = ''; fxRender_(); fxFocus_(bad.p, bad.i, 'channel'); toast('Chọn kênh cho '+bad.name+' rồi lưu lại.', true); return; }
+    var month = FX.month;
+    var send = function(){
+      overlay(true);
+      google.script.run.withSuccessHandler(function(res){
+        overlay(false);
+        if(authGate(res)) return;
+        if(!res || !res.success){ toast((res && res.error) || 'Lưu thất bại.', true); return; }
+        invalidatePayCache(); FX.dirty = false;
+        toast('Đã lưu lương cứng tháng '+fxLabel_(month)+': '+fmtVND(items.reduce(function(s, x){ return s + x.amount; }, 0))+'đ.');
+        renderFixedSalaryMonth(true);
+        if($('tab-payroll') && $('tab-payroll').style.display !== 'none') calcPayroll();
+      }).withFailureHandler(function(e){ overlay(false); onFailure(e); }).saveLuongCungBatch(AUTH.token, month, items);
+    };
+    if(items.length) send(); else confirmDialog('Không có ai có lương cứng trong tháng '+fxLabel_(month)+'. Lưu sẽ xoá hết lương cứng đã nhập của tháng này.', send, { okText:'Vẫn lưu', danger:true });
   }
 
 
@@ -4975,8 +4983,7 @@
     document.addEventListener('keydown', function(e){ if(e.key==='Escape' && $('payChannelFilterMenu') && $('payChannelFilterMenu').style.display !== 'none' && $('confirmModal').style.display !== 'flex'){ $('payChannelFilterMenu').style.display='none'; $('payChannelFilterBtn').setAttribute('aria-expanded', false); $('payChannelFilterBtn').focus(); } });
     if($('payUnlockBtn')) $('payUnlockBtn').addEventListener('click', unlockPayrollMonthUI);
     if($('payMonth')) $('payMonth').addEventListener('change', calcPayroll);
-    if($('fixedMonth')) $('fixedMonth').addEventListener('change', renderFixedSalaryMonth);
-    if($('fixedSaveBtn')) $('fixedSaveBtn').addEventListener('click', saveFixedSalaryMonthUI);
+    bindFixed_();
     if($('fs_addBtn')) $('fs_addBtn').addEventListener('click', addFixedStaffUI);
     if($('fs_name')) $('fs_name').addEventListener('keydown', function(e){ if(e.key==='Enter') addFixedStaffUI(); });
     if($('fs_search')) $('fs_search').addEventListener('input', renderFixedStaffListFiltered);

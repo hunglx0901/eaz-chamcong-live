@@ -194,41 +194,6 @@
       cursor:not-allowed !important; pointer-events:none;
     }
 
-    /* ==== LƯƠNG CỨNG THEO THÁNG ==== */
-    .fixed-emp-card {
-      background:#fff; border:1px solid #e5e7eb; border-radius:12px;
-      padding:16px; margin-bottom:14px;
-    }
-    .fixed-emp-head {
-      display:flex; align-items:center; justify-content:space-between; gap:10px;
-      padding-bottom:10px; border-bottom:1px solid #e5e7eb; margin-bottom:10px;
-    }
-    .fixed-emp-name { font-weight:700; font-size:15px; color:#111827; }
-    .fixed-emp-role { color:#6b7280; font-size:12px; margin-left:8px; }
-    .fixed-emp-total { color:#059669; font-weight:700; font-size:15px; }
-    .fixed-chan-row {
-      display:flex; align-items:center; gap:10px; padding:8px 6px; flex-wrap:wrap;
-    }
-    .fixed-chan-name { flex:1; min-width:130px; font-size:13px; color:#374151; }
-    .fixed-chan-name .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
-    .fixed-chan-amount {
-      width:130px; padding:6px 10px; border:1px solid #e5e7eb; border-radius:6px;
-      font-size:13px; text-align:right; font-weight:600; color:#059669;
-    }
-    .fixed-chan-amount:focus { border-color:#f59e0b; outline:none; }
-    .fixed-chan-note {
-      flex:1; min-width:180px; padding:6px 10px; border:1px solid #e5e7eb; border-radius:6px; font-size:13px;
-    }
-    .fixed-add-chan-select {
-      padding:6px 10px; border:1px dashed #d1d5db; border-radius:6px; background:#fefce8;
-      color:#a16207; font-weight:600; cursor:pointer; font-size:12px;
-    }
-    .fixed-remove-btn {
-      background:#fef2f2; border:1px solid #fca5a5; color:#dc2626; padding:4px 8px;
-      border-radius:5px; cursor:pointer; font-size:12px;
-    }
-    .fixed-remove-btn:hover { background:#fee2e2; }
-
     /* ==== THƯỞNG HỖ TRỢ NHIỀU DÒNG ==== */
     .hotro-item {
       display:flex; align-items:center; gap:8px; padding:6px 0; flex-wrap:wrap;
@@ -799,15 +764,20 @@
       </div>
 
       <div id="payView-fixed" style="display:none;">
-        <div class="card">
-          <div class="pay-bar">
-            <div class="field" style="margin:0;"><label>Tháng</label><input type="month" id="fixedMonth"></div>
-            <button class="btn" id="fixedSaveBtn" style="align-self:flex-end; width:auto; padding:11px 18px;">💾 Lưu lương cứng tháng</button>
+        <div class="card" id="fixedView">
+          <div class="fx-bar">
+            <label class="fx-month">Tháng<input type="month" id="fixedMonth"></label>
+            <div class="fx-total" id="fixedTotal"></div>
+            <button type="button" class="btn" id="fixedSaveBtn">Lưu lương cứng</button>
           </div>
-          <p class="hint" style="margin:10px 0 0;">Nhân sự lương cứng có thể nhận tiền từ <b>nhiều kênh</b>, mỗi kênh 1 số riêng. Số tiền có thể thay đổi từng tháng. Thêm NV mới ở tab <b>Quản lý</b>.</p>
+          <div id="fixedState" class="fx-state" style="display:none" role="status"></div>
+          <div class="fx-filter">
+            <div class="seg" role="group" aria-label="Lọc nhân sự"><button type="button" data-fxview="" aria-pressed="true">Tất cả</button><button type="button" data-fxview="co" aria-pressed="false">Có lương</button><button type="button" data-fxview="chua" aria-pressed="false">Chưa nhập</button></div>
+            <input type="search" id="fixedSalarySearch" placeholder="Tìm nhân sự…" aria-label="Tìm nhân sự lương cứng" autocomplete="off">
+          </div>
+          <div id="fixedSalaryList"></div>
+          <p class="hint" style="margin:10px 0 0">Làm nhiều kênh thì bấm <b>+ Kênh</b> để nhập từng kênh. Thêm hoặc cho nghỉ nhân sự lương cứng ở tab <b>Quản lý</b>.</p>
         </div>
-        <input type="text" id="fixedSalarySearch" class="list-search" placeholder="🔍 Tìm nhân sự…" autocomplete="off">
-        <div id="fixedSalaryList" class="scroll-list"></div>
       </div>
 
       <div id="payView-config" style="display:none;">
