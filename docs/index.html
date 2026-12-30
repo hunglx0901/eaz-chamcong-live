@@ -194,35 +194,6 @@
       cursor:not-allowed !important; pointer-events:none;
     }
 
-    /* ==== FILTER KÊNH (MULTI-SELECT) ==== */
-    .chan-filter { position:relative; }
-    .chan-filter-btn {
-      padding:9px 14px; border:1px solid #d1d5db; border-radius:8px;
-      background:#fff; cursor:pointer; font-size:13px; font-weight:500;
-      min-width:180px; text-align:left;
-    }
-    .chan-filter-btn .k-caret { float:right; color:#6b7280; }
-    .chan-filter-btn:hover { border-color:#9ca3af; }
-    .chan-filter-menu {
-      position:absolute; top:100%; left:0; z-index:100; margin-top:4px;
-      min-width:220px; max-height:280px; overflow-y:auto;
-      background:#fff; border:1px solid #d1d5db; border-radius:8px;
-      box-shadow:0 4px 12px rgba(0,0,0,0.1); padding:8px;
-    }
-    .chan-filter-menu label {
-      display:flex; align-items:center; gap:8px; padding:6px 8px;
-      cursor:pointer; border-radius:6px; font-size:13px;
-    }
-    .chan-filter-menu label:hover { background:#f3f4f6; }
-    .chan-filter-menu input { cursor:pointer; }
-    .chan-filter-menu .cf-actions {
-      display:flex; gap:6px; padding:6px 0; border-bottom:1px solid #e5e7eb; margin-bottom:6px;
-    }
-    .chan-filter-menu .cf-actions button {
-      background:none; border:0; color:#2563eb; cursor:pointer; font-size:12px; padding:4px 6px;
-    }
-    .chan-filter-menu .cf-actions button:hover { text-decoration:underline; }
-
     /* ==== LƯƠNG CỨNG THEO THÁNG ==== */
     .fixed-emp-card {
       background:#fff; border:1px solid #e5e7eb; border-radius:12px;
@@ -804,8 +775,8 @@
             <div class="field" style="margin:0;" id="payChannelFilterWrap">
               <label>Lọc kênh</label>
               <div id="payChannelFilter" class="chan-filter">
-                <button type="button" class="chan-filter-btn" id="payChannelFilterBtn">Tất cả kênh <span class="k-caret">▾</span></button>
-                <div class="chan-filter-menu" id="payChannelFilterMenu" style="display:none;"></div>
+                <button type="button" class="chan-filter-btn" id="payChannelFilterBtn" aria-haspopup="menu" aria-expanded="false"><span class="cf-lbl">Tất cả kênh</span><span class="k-caret">▾</span></button>
+                <div class="chan-filter-menu" id="payChannelFilterMenu" role="menu" style="display:none;"></div>
               </div>
             </div>
             <button class="btn" id="payCalcBtn" style="align-self:flex-end; width:auto; padding:11px 18px;">Cập nhật &amp; tính lương</button>

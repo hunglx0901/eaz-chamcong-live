@@ -384,7 +384,9 @@ async function writeSnapshot(tx: any, month: string, data: any[], by: string, no
   }
 }
 
-export async function saveMonthUpdate(token: string, month: string, ratePct: number, diemList: any[], hoTroList: any[], filterChannels?: string[]) {
+/** hoTroList chỉ gồm các dòng đang hiện trên màn hình. Dòng thưởng hỗ trợ của kênh KHÔNG hiện (đang lọc kênh, hoặc ngoài quyền của Lead) phải giữ nguyên.
+    returnAll: trả về bảng lương mọi kênh trong quyền (web tự lọc tại chỗ), không theo filterChannels. */
+export async function saveMonthUpdate(token: string, month: string, ratePct: number, diemList: any[], hoTroList: any[], filterChannels?: string[], returnAll?: boolean) {
   const auth = await verifyToken(token); if (!auth) return authErr();
   if (auth.role !== "owner" && auth.role !== "lead") return denyErr();
   try {
@@ -394,6 +396,7 @@ export async function saveMonthUpdate(token: string, month: string, ratePct: num
     diemList = Array.isArray(diemList) ? diemList : []; hoTroList = Array.isArray(hoTroList) ? hoTroList : [];
     const leadSet = auth.role === "lead" ? await leadStaffSet(auth) : {};
     const can = (n: string) => auth.role === "owner" || (auth.role === "lead" && !!leadSet[L(n)]);
+    const seen = buildAllowedChanSet(auth as any, filterChannels), seenChans = seen ? Object.keys(seen) : null;
 
     await sql.begin(async (tx: any) => {
       await lockTx(tx);
@@ -403,12 +406,14 @@ export async function saveMonthUpdate(token: string, month: string, ratePct: num
         const touched: Record<string, boolean> = {};
         hoTroList.forEach((it) => { if (it && it.name && can(it.name)) touched[L(it.name)] = true; });
         const names = Object.keys(touched);
-        if (names.length) await tx`delete from chamcong.thuong_ho_tro where thang=${month} and lower(trim(ten)) = any(${names})`;
+        if (names.length && !seenChans) await tx`delete from chamcong.thuong_ho_tro where thang=${month} and lower(trim(ten)) = any(${names})`;
+        else if (names.length) await tx`delete from chamcong.thuong_ho_tro where thang=${month} and lower(trim(ten)) = any(${names}) and (trim(coalesce(kenh,''))='' or lower(trim(kenh)) = any(${seenChans}))`;
         for (const it of hoTroList) {
           if (!it || !it.name) continue;
           const nm = String(it.name).trim(); if (!can(nm)) continue;
           const amt = num(it.amount), note = String(it.note || ""), ch = String(it.channel || "").trim();
           if (amt === 0 && !note && !ch) continue;
+          if (auth.role === "lead" && ch && !(seen && seen[ch.toLowerCase()])) continue; // Lead không ghi được vào kênh ngoài quyền
           await tx`insert into chamcong.thuong_ho_tro(id,thang,ten,kenh,so_tien,ghi_chu) values(${crypto.randomUUID()},${month},${nm},${ch},${amt},${note})`;
         }
       }
@@ -419,7 +424,7 @@ export async function saveMonthUpdate(token: string, month: string, ratePct: num
         if (raw.success && raw.data && raw.data.length) await writeSnapshot(tx, month, raw.data, auth.username + " (sửa sau chốt)", nowString());
       }
     });
-    return await computePayroll(token, month, filterChannels);
+    return await computePayroll(token, month, returnAll ? [] : filterChannels);
   } catch (e) { return fail("Lỗi cập nhật tháng: " + (e as Error).message); }
 }
 // bản đọc trong transaction (thấy dữ liệu vừa ghi)

@@ -2147,46 +2147,68 @@
 
   /* ===================== LỌC KÊNH (đa lựa chọn) trong Bảng lương ===================== */
   // state.payChannelFilter: mảng tên kênh đang lọc; [] = không lọc (xem tất cả kênh trong phạm vi quyền).
+  // Máy chủ luôn trả đủ mọi kênh (state.payFull, state.payPrevFull); lọc làm ngay trên trang nên không phải chờ tính lại.
   function payChannelFilterLabel(){
-    var n = (state.payChannelFilter||[]).length;
-    if(!n) return 'Tất cả kênh';
-    if(n === 1) return state.payChannelFilter[0];
-    return n + ' kênh đã chọn';
+    var f = state.payChannelFilter||[];
+    return !f.length ? 'Tất cả kênh' : f.length <= 2 ? f.join(', ') : f.length+' kênh';
+  }
+  /** Lọc bảng lương theo kênh, cùng quy tắc với filterPayrollList ở máy chủ: giữ dòng thuộc kênh được chọn (và khoản không gắn kênh), cộng lại từng cột. */
+  function payFilterList_(list, chans){
+    if(!chans || !chans.length) return list || [];
+    var ok = {}; chans.forEach(function(c){ ok[String(c).toLowerCase()] = 1; });
+    var pass = function(x){ return !x.channel || ok[String(x.channel).toLowerCase()]; };
+    var sum = function(L, k){ return Math.round(L.reduce(function(s,x){ return s+(Number(x[k])||0); }, 0)); };
+    var out = [];
+    (list||[]).forEach(function(p){
+      var lines = (p.lines||[]).filter(pass), ht = (p.hoTroItems||[]).filter(pass), lc = (p.luongCungItems||[]).filter(pass), tv = (p.probationItems||[]).filter(function(x){ return x.channel && pass(x); });
+      if(!lines.length && !ht.length && !lc.length && !tv.length) return;
+      var c = {}; for(var k in p) c[k] = p[k];
+      c.lines = lines; c.hoTroItems = ht; c.luongCungItems = lc; c.probationItems = tv;
+      c.hoursPay = sum(lines,'hoursPay'); c.bonus = sum(lines,'thuong'); c.hoTro = sum(ht,'amount'); c.luongCung = sum(lc,'amount'); c.probation = sum(tv,'amount');
+      c.total = c.hoursPay+c.bonus+c.hoTro+c.luongCung+c.probation;
+      out.push(c);
+    });
+    return out.sort(function(a,b){ return b.total-a.total; });
+  }
+  /** Tổng lương từng kênh trong tháng đang xem, hiện cạnh tên kênh trong ô lọc. */
+  function payByChan_(){
+    var o = {}, add = function(c, v){ c = String(c||'').toLowerCase(); if(c) o[c] = (o[c]||0)+(Number(v)||0); };
+    (state.payFull||[]).forEach(function(p){
+      (p.lines||[]).forEach(function(l){ add(l.channel, (Number(l.hoursPay)||0)+(Number(l.thuong)||0)); });
+      [p.hoTroItems, p.luongCungItems, p.probationItems].forEach(function(L){ (L||[]).forEach(function(x){ add(x.channel, x.amount); }); });
+    });
+    return o;
+  }
+  function renderPayFiltered_(){
+    state.payResult = payFilterList_(state.payFull, state.payChannelFilter);
+    applyPrevSummary_(state.payPrevMonth, payFilterList_(state.payPrevFull, state.payChannelFilter));
+    renderPayResult();
+  }
+  /** Đổi kênh lọc. Đang nhập dở điểm hoặc thưởng hỗ trợ thì hỏi lưu trước, vì vẽ lại bảng sẽ mất số chưa lưu. */
+  function setPayFilter_(arr){
+    var all = state.channels||[];
+    arr = all.filter(function(c){ return arr.indexOf(c) >= 0; }); if(arr.length === all.length) arr = [];
+    var go = function(){ state.payChannelFilter = arr; renderPayChannelFilterMenu(); renderPayFiltered_(); };
+    if(!state.payDirty){ go(); return; }
+    renderPayChannelFilterMenu();
+    confirmDialog('Bạn có điểm hoặc thưởng hỗ trợ chưa lưu.\n\nLưu và tính lại lương trước khi đổi kênh lọc?', function(){ updateAndCalc(go); }, { okText:'Lưu rồi lọc' });
   }
   function renderPayChannelFilterMenu(){
-    var btn = $('payChannelFilterBtn'); var menu = $('payChannelFilterMenu');
+    var btn = $('payChannelFilterBtn'), menu = $('payChannelFilterMenu');
     if(!btn || !menu) return;
-    if(!state.payChannelFilter) state.payChannelFilter = [];
-    btn.innerHTML = esc(payChannelFilterLabel()) + ' <span class="k-caret">▾</span>';
-    var selected = {}; state.payChannelFilter.forEach(function(c){ selected[c] = true; });
-    var itemsHtml = (state.channels||[]).map(function(c){
-      return '<label><input type="checkbox" class="pcf-cb" value="'+esc(c)+'"'+(selected[c]?' checked':'')+'> '+esc(c)+'</label>';
-    }).join('');
-    menu.innerHTML = '<div class="cf-actions">'
-        + '<button type="button" id="pcfSelectAll">Chọn tất cả</button>'
-        + '<button type="button" id="pcfClear">Bỏ lọc</button>'
-      + '</div>'
-      + (itemsHtml || '<div class="hint" style="padding:6px 8px;">Chưa có kênh nào.</div>');
-    Array.prototype.forEach.call(menu.querySelectorAll('.pcf-cb'), function(cb){
-      cb.onchange = function(){
-        var arr = Array.prototype.slice.call(menu.querySelectorAll('.pcf-cb:checked')).map(function(c){ return c.value; });
-        state.payChannelFilter = arr;
-        btn.innerHTML = esc(payChannelFilterLabel()) + ' <span class="k-caret">▾</span>';
-        calcPayroll();
-      };
-    });
-    if($('pcfSelectAll')) $('pcfSelectAll').onclick = function(){
-      Array.prototype.forEach.call(menu.querySelectorAll('.pcf-cb'), function(cb){ cb.checked = true; });
-      state.payChannelFilter = (state.channels||[]).slice();
-      btn.innerHTML = esc(payChannelFilterLabel()) + ' <span class="k-caret">▾</span>';
-      calcPayroll();
-    };
-    if($('pcfClear')) $('pcfClear').onclick = function(){
-      Array.prototype.forEach.call(menu.querySelectorAll('.pcf-cb'), function(cb){ cb.checked = false; });
-      state.payChannelFilter = [];
-      btn.innerHTML = esc(payChannelFilterLabel()) + ' <span class="k-caret">▾</span>';
-      calcPayroll();
-    };
+    var f = state.payChannelFilter = state.payChannelFilter||[], tot = payByChan_(), on = {}; f.forEach(function(c){ on[c] = true; });
+    btn.innerHTML = '<span class="cf-lbl">'+esc(payChannelFilterLabel())+'</span><span class="k-caret">▾</span>';
+    btn.classList.toggle('on', f.length > 0);
+    var list = (state.channels||[]).slice().sort(function(a,b){ return (tot[b.toLowerCase()]||0)-(tot[a.toLowerCase()]||0) || a.localeCompare(b,'vi'); });
+    var top = menu.scrollTop;
+    menu.innerHTML = '<button type="button" class="cf-row cf-all" role="menuitemcheckbox" aria-checked="'+(!f.length)+'" data-pcf-all><span class="cf-box"></span><span class="cf-name">Tất cả kênh</span></button>'
+      + (list.map(function(c){ var v = tot[c.toLowerCase()]||0;
+          return '<div class="cf-line'+(v?'':' cf-empty')+'"><button type="button" class="cf-row" role="menuitemcheckbox" aria-checked="'+(!!on[c])+'" data-pcf="'+esc(c)+'"><span class="cf-box"></span><span class="dot" style="background:'+channelColor(c)+'"></span><span class="cf-name">'+esc(c)+'</span><span class="cf-val">'+(v ? tr_(v) : '–')+'</span></button>'
+            + '<button type="button" class="cf-only" data-pcf-only="'+esc(c)+'" title="Chỉ xem kênh '+esc(c)+'">Chỉ xem</button></div>'; }).join('') || '<div class="hint" style="padding:8px 10px;">Chưa có kênh nào.</div>');
+    menu.scrollTop = top;
+    menu.querySelector('[data-pcf-all]').onclick = function(){ setPayFilter_([]); };
+    Array.prototype.forEach.call(menu.querySelectorAll('[data-pcf]'), function(b){ b.onclick = function(){ var c = b.getAttribute('data-pcf'), i = f.indexOf(c); setPayFilter_(i>=0 ? f.filter(function(x){ return x!==c; }) : f.concat([c])); var nb = menu.querySelector('[data-pcf="'+c.replace(/"/g,'\\"')+'"]'); if(nb) nb.focus({ preventScroll:true }); }; });
+    Array.prototype.forEach.call(menu.querySelectorAll('[data-pcf-only]'), function(b){ b.onclick = function(){ setPayFilter_([b.getAttribute('data-pcf-only')]); }; });
   }
 
   function setPayView(v){
@@ -2415,7 +2437,7 @@
    *  calcPayroll và fetchPrevMonthSummary, tránh lặp code tính tổng). */
   function applyPrevSummary_(prevMonth, prevData){
     prevData = prevData || [];
-    state.payPrevMonth = prevMonth; state.payPrevData = prevData; // giữ lại để lưu tạm (cache)
+    state.payPrevMonth = prevMonth;
     state.payResultPrevMap = {};
     prevData.forEach(function(p){ state.payResultPrevMap[String(p.name).toLowerCase()] = Number(p.total)||0; });
     state.payPrevSummary = prevMonth ? {
@@ -2436,22 +2458,22 @@
   /* ---------- LƯU TẠM BẢNG LƯƠNG (stale-while-revalidate) ----------
    * Chuyển tab qua lại không còn gọi lại server + chặn màn hình: hiện NGAY kết quả đã có, rồi tự làm mới ngầm
    * nếu đã cũ (>20 giây). Mọi thao tác ghi dữ liệu gọi invalidatePayCache() để lần sau tính lại đúng. */
-  function payCacheKey_(month){ return month + '|' + (state.payChannelFilter||[]).slice().sort().join(',') + '|' + AUTH.role; }
+  function payCacheKey_(month){ return month + '|' + AUTH.role; }
   function invalidatePayCache(){ state.payCache = null; state.payCacheVer = (state.payCacheVer||0) + 1; state.payCfgAt = 0; state.cfgBy = {}; }
   function savePayCache_(month){
     state.payCache = { key: payCacheKey_(month), at: Date.now(), d: {
-      data: state.payResult, locked: state.payLocked, lockInfo: state.payLockInfo,
+      data: state.payFull, locked: state.payLocked, lockInfo: state.payLockInfo,
       returnRate: $('payReturn') ? Number($('payReturn').value) : 0,
-      prevMonth: state.payPrevMonth, prevData: state.payPrevData } };
+      prevMonth: state.payPrevMonth, prevData: state.payPrevFull } };
   }
   function applyPayCache_(d){
-    state.payResult = d.data || [];
+    state.payFull = d.data || []; state.payPrevFull = d.prevData || []; state.payPrevMonth = d.prevMonth;
     state.payLocked = !!d.locked;
     state.payLockInfo = d.lockInfo || null;
     if($('payReturn') && document.activeElement !== $('payReturn')) $('payReturn').value = (d.returnRate!=null ? d.returnRate : 0);
-    applyPrevSummary_(d.prevMonth, d.prevData);
     renderPayLockUI();
-    renderPayResult();
+    renderPayChannelFilterMenu();
+    renderPayFiltered_();
     renderCkWarn();
   }
 
@@ -2472,7 +2494,7 @@
       if(opts.silent && (!stillValid || state.payDirty || $('payMonth').value !== month)) return;
       applyPayCache_(d);
       if(stillValid) savePayCache_(month);
-    }).withFailureHandler(function(e){ if(opts.silent) return; overlay(false); onFailure(e); }).computePayrollWithPrev(AUTH.token, month, state.payChannelFilter||[]);
+    }).withFailureHandler(function(e){ if(opts.silent) return; overlay(false); onFailure(e); }).computePayrollWithPrev(AUTH.token, month, []);
   }
 
   /** Hiện/ẩn nút Chốt/Mở chốt + banner trạng thái tháng lương. */
@@ -2533,15 +2555,16 @@
    *  tự phối hợp chạy song song với lượt gọi khác, thay vì luôn phải đợi tuần tự). */
   function fetchPrevMonthSummary(month, done){
     var prevMonth = prevMonthStr(month);
-    if(!prevMonth){ applyPrevSummary_(null, []); if(done) done(); return; }
+    if(!prevMonth){ state.payPrevFull = []; state.payPrevMonth = null; if(done) done(); return; }
+    if(state.payPrevFull && state.payPrevMonth === prevMonth){ if(done) done(); return; } // đã có, lưu tháng này không làm đổi tháng trước
     google.script.run
       .withSuccessHandler(function(pres){
         var prevData = (pres && pres.success) ? (pres.data||[]) : [];
-        applyPrevSummary_(prevMonth, prevData);
+        state.payPrevFull = prevData; state.payPrevMonth = prevMonth;
         if(done) done();
       })
-      .withFailureHandler(function(){ applyPrevSummary_(null, []); if(done) done(); })
-      .computePayroll(AUTH.token, prevMonth, state.payChannelFilter||[]);
+      .withFailureHandler(function(){ state.payPrevFull = []; state.payPrevMonth = null; if(done) done(); })
+      .computePayroll(AUTH.token, prevMonth, []);
   }
 
   function ensurePayCompareContainer_(){
@@ -2783,7 +2806,8 @@
 
   // FIX 4: Viết lại tuần tự — thu tất cả input TRƯỚC (điểm + thưởng hỗ trợ), rồi gửi
   // trong 1 lần gọi saveMonthUpdate (backend: lưu hoàn huỷ + điểm + thưởng hỗ trợ + tính lương).
-  function updateAndCalc(){
+  function updateAndCalc(after){
+    after = typeof after === 'function' ? after : null;
     var month = $('payMonth') ? $('payMonth').value : ''; if(!month) return;
     var ret = Number($('payReturn').value)||0;
     // Thu tất cả điểm cần lưu TRƯỚC (snapshot DOM để không bị đè khi render lại)
@@ -2795,6 +2819,7 @@
     Array.prototype.forEach.call(document.querySelectorAll('.pay-emp'), function(card){
       var name = card.getAttribute('data-name');
       if(!name) return;
+      var before = hoTroList.length;
       Array.prototype.forEach.call(card.querySelectorAll('.hotro-item'), function(item){
         var ch = item.querySelector('.hotro-chan-select').value;
         var amt = unfmtNum(item.querySelector('.pay-hotro').value);
@@ -2802,6 +2827,8 @@
         if(amt === 0 && !note && !ch) return; // bỏ dòng rỗng
         hoTroList.push({ name: name, channel: ch, amount: amt, note: note });
       });
+      // Xoá hết các dòng hỗ trợ đang có: gửi 1 dòng trống để máy chủ biết mà xoá
+      if(hoTroList.length === before && (state.payResult||[]).some(function(p){ return p.name === name && (p.hoTroItems||[]).length; })) hoTroList.push({ name:name, channel:'', amount:0, note:'' });
     });
     overlay(true);
     invalidatePayCache(); // đang ghi dữ liệu -> bỏ mọi kết quả làm mới ngầm đang bay
@@ -2809,19 +2836,19 @@
     function finishIfReady(){
       if(!saveDone || !prevDone) return;
       overlay(false);
-      if(saveOk){ renderPayLockUI(); renderPayResult(); savePayCache_(month); toast('Đã cập nhật & tính lại lương.'); }
+      if(saveOk){ renderPayLockUI(); state.payDirty = false; if(after) after(); else { renderPayChannelFilterMenu(); renderPayFiltered_(); } savePayCache_(month); toast('Đã cập nhật & tính lại lương.'); }
     }
     google.script.run.withSuccessHandler(function(res){
       saveDone = true;
       if(authGate(res)) { finishIfReady(); return; }
       if(!res || !res.success){ toast((res && res.error) || 'Cập nhật thất bại.', true); finishIfReady(); return; }
       saveOk = true;
-      state.payResult = res.data||[];
+      state.payFull = res.data||[];
       state.payLocked = !!res.locked;
       state.payLockInfo = res.lockInfo || null;
       if($('payReturn') && document.activeElement !== $('payReturn')) $('payReturn').value = (res.returnRate!=null?res.returnRate:0);
       finishIfReady();
-    }).withFailureHandler(function(e){ saveDone = true; onFailure(e); finishIfReady(); }).saveMonthUpdate(AUTH.token, month, ret, diems, hoTroList, state.payChannelFilter||[]);
+    }).withFailureHandler(function(e){ saveDone = true; onFailure(e); finishIfReady(); }).saveMonthUpdate(AUTH.token, month, ret, diems, hoTroList, state.payChannelFilter||[], true);
 
     fetchPrevMonthSummary(month, function(){ prevDone = true; finishIfReady(); });
   }
@@ -4748,20 +4775,21 @@
       }
     });
     document.addEventListener('input', function(e){ if(e.target && e.target.closest && e.target.closest('#payResult')) state.payDirty = true; });
-    if($('payCalcBtn')) $('payCalcBtn').addEventListener('click', updateAndCalc);
+    if($('payCalcBtn')) $('payCalcBtn').addEventListener('click', function(){ updateAndCalc(); });
     if($('payExportBtn')) $('payExportBtn').addEventListener('click', exportPayrollXlsxUI);
     if($('payLockBtn')) $('payLockBtn').addEventListener('click', lockPayrollMonthUI);
     if($('payChannelFilterBtn')) $('payChannelFilterBtn').addEventListener('click', function(e){
       e.stopPropagation();
       var menu = $('payChannelFilterMenu'); if(!menu) return;
-      menu.style.display = (menu.style.display === 'none' || !menu.style.display) ? '' : 'none';
+      var open = menu.style.display === 'none'; menu.style.display = open ? '' : 'none'; this.setAttribute('aria-expanded', open);
     });
     document.addEventListener('click', function(e){
       var wrap = $('payChannelFilter');
-      if(wrap && !wrap.contains(e.target) && $('payChannelFilterMenu')){
-        $('payChannelFilterMenu').style.display = 'none';
+      if(wrap && document.contains(e.target) && !wrap.contains(e.target) && !(e.target.closest && e.target.closest('#confirmModal')) && $('payChannelFilterMenu')){
+        $('payChannelFilterMenu').style.display = 'none'; $('payChannelFilterBtn').setAttribute('aria-expanded', false);
       }
     });
+    document.addEventListener('keydown', function(e){ if(e.key==='Escape' && $('payChannelFilterMenu') && $('payChannelFilterMenu').style.display !== 'none' && $('confirmModal').style.display !== 'flex'){ $('payChannelFilterMenu').style.display='none'; $('payChannelFilterBtn').setAttribute('aria-expanded', false); $('payChannelFilterBtn').focus(); } });
     if($('payUnlockBtn')) $('payUnlockBtn').addEventListener('click', unlockPayrollMonthUI);
     if($('payMonth')) $('payMonth').addEventListener('change', calcPayroll);
     if($('fixedMonth')) $('fixedMonth').addEventListener('change', renderFixedSalaryMonth);
