@@ -16,7 +16,7 @@ const PUBLIC = ["login","whoami","changeMyPassword","listUsers","createUser","up
   "getPayrollConfig","saveLuongGio","deleteLuongGio","saveThuongMoc","saveNvThuong","saveRank","deleteRank","saveGioDacBiet","deleteGioDacBiet","saveThuongChung","saveHoanHuy","saveDiem","saveMonthUpdate","getMonthLockStatus",
   "chotLuongThang","moChotLuongThang","listLuongCungStaff","addLuongCungStaff","updateLuongCungStaff","deleteLuongCungStaff","getLuongCungByMonth","saveLuongCungBatch",
   "computePayroll","computePayrollWithPrev","getProbationByMonth","saveProbationBatch","getHolidays","saveHolidays","mergeStaff","updateStaffCode","exportPayrollXlsx",
-  "getLiveSessions","saveLiveSessions"];
+  "getLiveSessions","saveLiveSessions","getAlertStatus","saveAlertStatus"];
 const FN: Record<string, (...a: any[]) => Promise<unknown>> = {};
 PUBLIC.forEach((n) => { const f = (g1 as any)[n] || (g2 as any)[n] || (g3 as any)[n] || (g4 as any)[n] || (g5 as any)[n]; if (f) FN[n] = f; });
 

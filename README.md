@@ -19,9 +19,14 @@ Dữ liệu: Supabase project `jnzeawdffiwnblrlwtgx`, schema `chamcong` (RLS b�
 
 ## Đưa máy chủ lên (Edge Function `chamcong-api`)
 Mã nguồn chuẩn nằm ở `supabase/functions/chamcong-api/`. Bản đang chạy từ v13 được nén từng tệp bằng
-`esbuild <tệp>.ts --format=esm --target=es2022 --charset=utf8 --minify` (trừ `index.ts`), phải gửi đủ 8 tệp trong một lần, `verify_jwt=false`.
+`esbuild <tệp>.ts --format=esm --target=es2022 --charset=utf8 --minify`, phải gửi đủ 8 tệp trong một lần, `verify_jwt=false`.
 
 ## Đối chiếu ca live với TikTok (từ v14)
 
 `group5.ts`: `getLiveSessions` / `saveLiveSessions`. Gooby Vietnam đọc thẳng `public.live_perf_api`; kênh khác lưu số từ file vào `chamcong.phien_live`, `chamcong.phien_live_file`
 (migration `20261229_phien_live_tiktok.sql`). Phần tính lệch nằm ở `docs/assets/doichieu.js`.
+
+## Trạng thái xử lý cảnh báo (từ v17)
+
+`group5.ts`: `getAlertStatus` / `saveAlertStatus`, bảng `chamcong.canh_bao_xu_ly` (migration `20261230_canh_bao_xu_ly.sql`). Khoá cảnh báo gồm loại + mã ca (hoặc kênh + phút bắt đầu).
+`dau_vet` là số liệu ca lúc đánh dấu; ca bị sửa sau đó thì cảnh báo tự mở lại. Owner và lead (đúng kênh) được sửa, admin chỉ xem.

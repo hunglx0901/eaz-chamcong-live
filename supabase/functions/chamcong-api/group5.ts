@@ -67,3 +67,45 @@ export async function saveLiveSessions(token: string, rec: any) {
   });
   return ok({ n: rows.length });
 }
+
+/* ---------- Trạng thái xử lý cảnh báo (tab Cảnh báo) ----------
+   Khoá: dai|gmv|tk:<mã ca>, trung:<mã ca>|<mã ca>, trong|dot:<kênh>:<phút bắt đầu>. Kênh của cảnh báo theo ca lấy từ ca_live, không tin số trình duyệt gửi lên. */
+const alertRow = (r: any) => ({ key: r.khoa, done: !!r.xong, note: r.ghi_chu, sig: r.dau_vet, by: r.nguoi_xu_ly, at: r.luc_xu_ly, noteBy: r.nguoi_sua, noteAt: r.luc_sua });
+
+export async function getAlertStatus(token: string) {
+  const auth = await verifyToken(token); if (!auth) return authErr();
+  if (auth.role === "staff") return denyErr();
+  const r = await sql`select * from chamcong.canh_bao_xu_ly`;
+  return ok({ rows: r.filter((x: any) => auth.role !== "lead" || String(x.kenh).split("|").every((c) => leadHasChannel(auth, c))).map(alertRow) });
+}
+
+/** Lưu trạng thái + ghi chú của 1 cảnh báo. Bỏ đánh dấu và xoá hết ghi chú thì xoá luôn dòng. */
+export async function saveAlertStatus(token: string, rec: any) {
+  const auth = await verifyToken(token); if (!auth) return authErr();
+  if (auth.role !== "owner" && auth.role !== "lead") return denyErr();
+  const key = String(rec?.key || ""), m = key.match(/^(dai|gmv|tk|trung|trong|dot):(.+)$/);
+  if (!m || key.length > 300) return fail("Cảnh báo không hợp lệ.");
+  let kenh: string[];
+  if (m[1] === "trong" || m[1] === "dot") {
+    const c = m[2].match(/^(.+):\d+$/); if (!c) return fail("Cảnh báo không hợp lệ.");
+    kenh = (await sql`select ten from chamcong.kenh where ten=${c[1]}`).map((x: any) => String(x.ten));
+    if (!kenh.length) return fail("Không có kênh này.");
+  } else {
+    const ids = [...new Set(m[2].split("|"))];
+    const s = await sql`select id,kenh from chamcong.ca_live where id = any(${ids})`;
+    if (ids.length !== (m[1] === "trung" ? 2 : 1) || s.length !== ids.length) return fail("Ca này không còn trong hệ thống. Tải lại trang để cập nhật cảnh báo.");
+    kenh = [...new Set(s.map((x: any) => String(x.kenh ?? "")))] as string[];
+  }
+  if (auth.role === "lead" && !kenh.every((c) => leadHasChannel(auth, c))) return denyErr();
+  const done = !!rec.done, note = String(rec.note ?? "").trim().slice(0, 500), sig = String(rec.sig ?? "").slice(0, 500), now = nowString();
+  if (!done && !note) { await sql`delete from chamcong.canh_bao_xu_ly where khoa=${key}`; return ok({ row: null }); }
+  // Đã xử lý rồi mà chỉ sửa ghi chú: giữ nguyên người và lúc xử lý.
+  const r = await sql`insert into chamcong.canh_bao_xu_ly as t (khoa,kenh,xong,ghi_chu,dau_vet,nguoi_xu_ly,luc_xu_ly,nguoi_sua,luc_sua)
+      values(${key},${kenh.join("|")},${done},${note},${sig},${done ? auth.username : ""},${done ? now : ""},${auth.username},${now})
+    on conflict (khoa) do update set kenh=excluded.kenh, xong=excluded.xong, ghi_chu=excluded.ghi_chu, dau_vet=excluded.dau_vet,
+      nguoi_xu_ly=case when t.xong and excluded.xong and t.dau_vet=excluded.dau_vet then t.nguoi_xu_ly else excluded.nguoi_xu_ly end,
+      luc_xu_ly=case when t.xong and excluded.xong and t.dau_vet=excluded.dau_vet then t.luc_xu_ly else excluded.luc_xu_ly end,
+      nguoi_sua=excluded.nguoi_sua, luc_sua=excluded.luc_sua
+    returning *`;
+  return ok({ row: alertRow(r[0]) });
+}

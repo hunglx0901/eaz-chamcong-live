@@ -724,6 +724,11 @@
           </select>
           <input type="date" id="alFrom" style="display:none" title="Từ ngày">
           <input type="date" id="alTo" style="display:none" title="Đến ngày">
+          <select id="alStatus" aria-label="Lọc theo trạng thái xử lý">
+            <option value="">Mọi trạng thái</option>
+            <option value="open">Chưa xử lý</option>
+            <option value="done">Đã xử lý</option>
+          </select>
           <select id="alMinOverlap" title="Chỉ tính trùng từ…">
             <option value="1">Trùng từ 1 phút</option>
             <option value="15">Trùng từ 15 phút</option>
@@ -732,6 +737,7 @@
           </select>
         </div>
       </div>
+      <p class="hint al-err" id="alErr" style="display:none">Không tải được trạng thái xử lý nên mọi mục đang hiện là chưa xử lý. Tải lại trang để thử lại.</p>
       <div class="summary" id="alSummary"></div>
       <div class="card" style="margin-top:20px;">
         <div class="card-head"><h2 id="alTkTitle">🔎 Đối chiếu với số TikTok</h2></div>

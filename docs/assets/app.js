@@ -93,7 +93,7 @@
   function doLogout(expired){
     try { localStorage.removeItem('eaz_token'); } catch(e){}
     AUTH = { token:null, role:null, channel:'', staff:'', username:'' }; state.ownShifts = []; state.clockChannels = null;
-    TK = { data:{}, months:{}, local:null, loading:false, up:'', apiErr:'' };
+    TK = { data:{}, months:{}, local:null, loading:false, up:'', apiErr:'' }; ALS = newALS_();
     showLogin(expired ? 'Phiên đã hết hạn, đăng nhập lại nhé.' : '');
   }
   function changeMyPasswordUI(){
@@ -1796,8 +1796,145 @@
     var gmv = [];
     scoped.forEach(function(r){ if(gw[r.id] && gw[r.id].length) gmv.push({ r: r, msgs: gw[r.id] }); });
     gmv.sort(function(a,b){ return (b.r.date + b.r.start).localeCompare(a.r.date + a.r.start); });
+    long.forEach(function(x){ alKeyShift_('dai', x); }); gmv.forEach(function(x){ alKeyShift_('gmv', x); });
+    dups.forEach(function(x){ var p = [x.a, x.b].sort(function(m,n){ return String(m.id) < String(n.id) ? -1 : 1; }); x.key = 'trung:'+p[0].id+'|'+p[1].id; x.sig = x.type+'~'+alSig_(p[0])+'~'+alSig_(p[1]); });
     return { long: long, dups: dups, gmv: gmv };
   }
+  /* ----- Trạng thái xử lý + ghi chú của từng cảnh báo -----
+   * Mỗi cảnh báo có khoá cố định (mã ca hoặc kênh + giờ) và dấu vết số liệu lúc đánh dấu.
+   * Ca bị sửa sau khi đánh dấu thì dấu vết khác đi, cảnh báo tự mở lại để xem lần nữa. */
+  function newALS_(){ return { rows:{}, base:{}, at:0, loading:false, err:false, draft:{}, busy:{}, next:{}, fail:{}, cur:null }; }
+  var ALS = newALS_();
+  function alSig_(r){ return [r.date, r.position, r.channel, r.start, r.open ? '' : r.end, r.gmvStart, r.open ? '' : r.gmvEnd].join('~'); }
+  function alState_(x){
+    var s = ALS.rows[x.key], note = x.key in ALS.draft ? ALS.draft[x.key] : s ? s.note : '';
+    return { done:!!(s && s.done && s.sig === x.sig), stale:!!(s && s.done && s.sig !== x.sig), note:note, by:s ? s.by : '', at:s ? s.at : '', noteBy:s ? s.noteBy : '', noteAt:s ? s.noteAt : '' };
+  }
+  function alOpenN_(L){ return L.filter(function(x){ return !alState_(x).done; }).length; }
+  /** Lọc theo ô trạng thái, mục chưa xử lý lên trước (giữ thứ tự cũ trong từng nhóm). */
+  function alList_(L){
+    var v = $('alStatus') ? $('alStatus').value : '', a = [], b = [];
+    L.forEach(function(x){ (alState_(x).done ? b : a).push(x); });
+    return v === 'open' ? a : v === 'done' ? b : a.concat(b);
+  }
+  function alWhen_(s){ return s ? s.slice(8,10)+'/'+s.slice(5,7)+' '+s.slice(11,16) : ''; }
+  function alCanSave_(){ return AUTH.role === 'owner' || AUTH.role === 'lead'; }
+  function alCellInner_(x){
+    var s = alState_(x), ed = alCanSave_();
+    var h = s.done
+      ? '<div class="al-done"><span class="al-ok">✓ Đã xử lý</span>'+(ed ? '<button type="button" class="al-undo" data-alset="0">Mở lại</button>' : '')+'</div>'+(s.by ? '<div class="al-who">'+esc(s.by)+' · '+esc(alWhen_(s.at))+'</div>' : '')
+      : (s.stale ? '<div class="al-stale">Số liệu ca đã đổi sau lần xử lý trước'+(s.by ? ' ('+esc(s.by)+', '+esc(alWhen_(s.at))+')' : '')+'. Cần xem lại.</div>' : '')
+        + (ed ? '<button type="button" class="al-set" data-alset="1">Đánh dấu đã xử lý</button>' : '<span class="al-wait">Chưa xử lý</span>');
+    if(ed) h += '<textarea class="al-note" rows="1" maxlength="500" placeholder="Ghi chú…" aria-label="Ghi chú xử lý cảnh báo">'+esc(s.note)+'</textarea>';
+    else if(s.note) h += '<div class="al-note-ro">'+esc(s.note)+'</div>';
+    return h+'<div class="al-save'+(ALS.fail[x.key] ? ' bad' : '')+'" aria-live="polite">'+alSaveTxt_(x.key, s)+'</div>';
+  }
+  function alSaveTxt_(key, s){
+    if(ALS.fail[key]) return 'Chưa lưu được. <button type="button" class="al-undo" data-alretry="1">Thử lại</button>';
+    if(ALS.busy[key]) return 'Đang lưu…';
+    return s.note && s.noteBy && s.noteBy !== s.by ? 'Ghi chú: '+esc(s.noteBy)+' · '+esc(alWhen_(s.noteAt)) : '';
+  }
+  function alCell_(x){ return '<td class="al-st" data-alkey="'+esc(x.key)+'">'+alCellInner_(x)+'</td>'; }
+  function alRowCls_(x){ return 'al-row'+(alState_(x).done ? ' al-off' : ''); }
+  /** Các dòng của 1 bảng cảnh báo, hoặc câu báo trống theo bộ lọc trạng thái. */
+  function alTable_(all, head, rowFn, none){
+    var L = alList_(all);
+    if(!all.length) return '<p class="hint">'+none+'</p>';
+    if(!L.length) return '<p class="hint">'+($('alStatus').value === 'done' ? 'Chưa có mục nào được đánh dấu đã xử lý.' : 'Đã xử lý hết '+all.length+' mục. 👍')+'</p>';
+    return '<div class="table-scroll al-scroll"><table class="al-table"><thead><tr>'+head+'<th class="al-st">Trạng thái</th></tr></thead><tbody>'+L.map(function(x){ return '<tr class="'+alRowCls_(x)+'">'+rowFn(x)+alCell_(x)+'</tr>'; }).join('')+'</tbody></table></div>';
+  }
+  function alFind_(key){ var c = ALS.cur; if(!c) return null; return [].concat(c.d.long, c.d.dups, c.d.gmv, c.T.issues, c.T.gaps, c.T.days).filter(function(x){ return x.key === key; })[0] || null; }
+  function alGrow_(t){ t.style.height = 'auto'; t.style.height = Math.min(160, t.scrollHeight+2)+'px'; }
+  function alCellEl_(key){ return Array.prototype.filter.call(document.querySelectorAll('#tab-alerts [data-alkey]'), function(e){ return e.getAttribute('data-alkey') === key; })[0]; }
+  /** Vẽ lại mà không làm mất ô ghi chú đang gõ dở và vị trí cuộn của các bảng. */
+  function alKeep_(fn){
+    var a = document.activeElement, on = a && a.classList && a.classList.contains('al-note') ? { k:a.closest('[data-alkey]').getAttribute('data-alkey'), s:a.selectionStart, e:a.selectionEnd } : null;
+    var ids = ['alTkList','alLong','alDup','alGmv'], tops = ids.map(function(i){ var b = $(i) && $(i).querySelector('.al-scroll'); return b ? b.scrollTop : 0; });
+    if(on) ALS.draft[on.k] = a.value;
+    fn();
+    ids.forEach(function(i, n){ var b = $(i) && $(i).querySelector('.al-scroll'); if(b && tops[n]) b.scrollTop = tops[n]; });
+    if(on){ var c = alCellEl_(on.k), t = c && c.querySelector('.al-note'); if(t){ t.focus({ preventScroll:true }); t.setSelectionRange(on.s, on.e); } }
+  }
+  /** Sau khi bấm: chỉ vẽ lại ô của dòng đó, dòng giữ nguyên chỗ để còn điền ghi chú. */
+  function alPatch_(key, whole){
+    var c = alCellEl_(key), x = alFind_(key); if(c && x){
+      if(whole){
+        var a = document.activeElement, btn = a && a.tagName === 'BUTTON' && c.contains(a);
+        alKeep_(function(){ c.innerHTML = alCellInner_(x); var t = c.querySelector('.al-note'); if(t && t.value) alGrow_(t); c.parentNode.className = alRowCls_(x); });
+        if(btn && c.querySelector('[data-alset]')) c.querySelector('[data-alset]').focus({ preventScroll:true });
+      }
+      else { var m = c.querySelector('.al-save'); if(m){ m.className = 'al-save'+(ALS.fail[key] ? ' bad' : ''); m.innerHTML = alSaveTxt_(key, alState_(x)); } }
+    }
+    alCounts_();
+  }
+  /** Số trên tab, các ô tổng và tiêu đề: chỉ đếm mục chưa xử lý. */
+  function alCounts_(){
+    var c = ALS.cur, badge = $('alertsTabBadge'); if(!c) return;
+    var tk = [].concat(c.T.issues, c.T.gaps, c.T.days), L = [].concat(c.d.long, c.d.dups, c.d.gmv, tk), n = alOpenN_(L);
+    if(badge){ if(n && ALS.at){ badge.textContent = n > 99 ? '99+' : n; badge.style.display=''; } else badge.style.display='none'; }
+    if($('tab-alerts').style.display === 'none') return;
+    var ty = function(t){ return c.d.dups.filter(function(x){ return x.type===t; }); };
+    $('alSummary').innerHTML = [ ['Ca dài hơn 6 tiếng', c.d.long], ['Trùng Host cùng kênh', ty('channel')], ['Một người 2 ca chồng giờ', ty('person')], ['Ca nghi sai số GMV', c.d.gmv], ['Mục lệch với TikTok', tk]
+    ].map(function(k){ var o = alOpenN_(k[1]), d = k[1].length - o; return '<div class="stat"><div class="val">'+o+'</div><div class="lbl">'+k[0]+'</div>'+(d ? '<div class="al-sub">Đã xử lý '+d+'/'+k[1].length+'</div>' : '')+'</div>'; }).join('');
+    Array.prototype.forEach.call(document.querySelectorAll('#alTk [data-tkn]'), function(e){ e.innerHTML = tkCount_(tk.filter(function(x){ return x.ch === e.getAttribute('data-tkn'); })); });
+    if($('alTkN')) $('alTkN').textContent = tkTitle_(tk);
+  }
+  function tkCount_(L){ var o = alOpenN_(L); return o ? '<span class="al-tag al-tag-ch">'+o+' mục</span>' : L.length ? '<span class="tk-ok">✓ Đã xử lý hết</span>' : '<span class="tk-ok">✓ Khớp</span>'; }
+  function tkTitle_(L){ var o = alOpenN_(L), d = L.length - o; return o+' mục cần kiểm tra'+(d ? ' · '+d+' đã xử lý' : ''); }
+  function alLoad_(){
+    if(ALS.loading || !AUTH.token || Date.now() - ALS.at < 60000) return;
+    var A = ALS, tk = AUTH.token; A.loading = true;
+    var end = function(rows){
+      if(A !== ALS || tk !== AUTH.token) return;
+      A.loading = false; A.at = Date.now(); A.err = !rows;
+      if(rows){ var R = {}, keep = Object.keys(A.busy).concat(Object.keys(A.fail)); rows.forEach(function(x){ R[x.key] = x; }); keep.forEach(function(k){ if(A.rows[k]) R[k] = A.rows[k]; else delete R[k]; }); A.rows = R; }
+      renderAlerts();
+    };
+    google.script.run.withSuccessHandler(function(res){ end(res && res.success ? res.rows : null); }).withFailureHandler(function(){ end(null); }).getAlertStatus(AUTH.token);
+  }
+  /** Lưu 1 cảnh báo. done = null: chỉ lưu ghi chú, giữ nguyên trạng thái đang hiện. */
+  function alSave_(key, done){
+    var x = alFind_(key); if(!x || !alCanSave_()) return;
+    var s = alState_(x), old = ALS.rows[key], want = { key:key, sig:x.sig, done:done == null ? s.done : done, note:s.note.trim() };
+    if(!ALS.fail[key] && !ALS.busy[key] && want.done === s.done && want.note === (old ? old.note : '')){ delete ALS.draft[key]; return; }
+    if(!ALS.busy[key] && !(key in ALS.base)) ALS.base[key] = old || null;
+    var now = new Date(Date.now()+7*3600000).toISOString().replace('T',' ').slice(0,19), same = s.done && want.done;
+    ALS.rows[key] = { key:key, done:want.done, note:want.note, sig:x.sig, by:want.done ? (same ? s.by : AUTH.username) : '', at:want.done ? (same ? s.at : now) : '', noteBy:AUTH.username, noteAt:now };
+    delete ALS.draft[key]; delete ALS.fail[key];
+    ALS.next[key] = want; if(!ALS.busy[key]) alSend_(key);
+    alPatch_(key, done != null);
+  }
+  function alSend_(key){
+    var A = ALS, w = A.next[key], tk = AUTH.token; delete A.next[key]; A.busy[key] = 1;
+    var bad = function(msg){
+      if(A !== ALS) return; delete A.busy[key]; delete A.next[key];
+      var x = alFind_(key), mine = A.rows[key], b = A.base[key]; delete A.base[key];
+      if(b) A.rows[key] = b; else delete A.rows[key];
+      if(!(key in A.draft)) A.draft[key] = mine ? mine.note : w.note;
+      A.fail[key] = { done:mine ? mine.done : w.done }; if(x) alPatch_(key, true); toast(msg || 'Chưa lưu được trạng thái cảnh báo. Kiểm tra mạng rồi bấm Thử lại.', true);
+    };
+    google.script.run.withSuccessHandler(function(res){
+      if(A !== ALS || tk !== AUTH.token) return; if(authGate(res)) return;
+      if(!res || !res.success){ bad(res && res.error); return; }
+      if(A.next[key]){ A.base[key] = res.row; alSend_(key); return; }
+      delete A.busy[key]; delete A.base[key]; if(res.row) A.rows[key] = res.row; else delete A.rows[key];
+      alPatch_(key, false);
+    }).withFailureHandler(function(){ bad(); }).saveAlertStatus(tk, w);
+  }
+  function bindAlerts_(){
+    var box = $('tab-alerts'); if(!box) return; var keyOf = function(e){ var c = e.target.closest && e.target.closest('[data-alkey]'); return c ? c.getAttribute('data-alkey') : ''; };
+    if($('alStatus')) $('alStatus').addEventListener('change', renderAlerts);
+    box.addEventListener('click', function(e){
+      var b = e.target.closest('[data-alset],[data-alretry]'), k = keyOf(e); if(!b || !k) return;
+      if(b.hasAttribute('data-alretry')) alSave_(k, ALS.fail[k] ? ALS.fail[k].done : null); else alSave_(k, b.getAttribute('data-alset') === '1');
+    });
+    box.addEventListener('input', function(e){ if(!e.target.classList.contains('al-note')) return; ALS.draft[keyOf(e)] = e.target.value; alGrow_(e.target); });
+    box.addEventListener('focusout', function(e){ if(e.target.classList.contains('al-note') && keyOf(e) in ALS.draft && !ALS.fail[keyOf(e)]) alSave_(keyOf(e), null); });
+    box.addEventListener('keydown', function(e){ if(e.target.classList.contains('al-note') && e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229){ e.preventDefault(); e.target.blur(); } }); // Enter: lưu, Shift+Enter: xuống dòng
+  }
+  /** Gắn khoá + dấu vết cho từng cảnh báo. */
+  function alKeyShift_(t, x){ x.key = t+':'+x.r.id; x.sig = alSig_(x.r); }
+
   function alShiftCell_(r){
     return '<b>'+esc(r.name)+'</b> <span class="al-pos">'+esc(r.position)+'</span><br><span class="al-sub">'+esc(r.start)+'–'+(r.open ? 'đang live' : esc(r.end))+(r.channel ? ' · '+esc(r.channel) : '')+'</span> '+codeTag(r.id);
   }
@@ -1855,6 +1992,9 @@
       rows.push(row);
     });
     issues.sort(function(a,b){ return b.sev-a.sev || Math.abs(b.g-b.exp)-Math.abs(a.g-a.exp); });
+    issues.forEach(function(x){ alKeyShift_('tk', x); });
+    gaps.forEach(function(x){ x.key = 'trong:'+x.ch+':'+Math.round(x.s); x.sig = String(Math.round(x.e)); });
+    days.forEach(function(x){ x.key = 'dot:'+x.ch+':'+Math.round(x.s); x.sig = String(Math.round(x.sys)); });
     return { m:m, rows:rows, issues:issues, gaps:gaps, days:days };
   }
   function tkEnd_(m){ return new Date(Date.UTC(+m.slice(0,4), +m.slice(5,7), 0)).toISOString().slice(0,10); }
@@ -1879,18 +2019,19 @@
       var name = '<td><span class="chan"><span class="dot" style="background:'+channelColor(x.ch)+'"></span>'+esc(x.ch)+'</span></td>';
       if(x.shopee) return '<tr>'+name+'<td colspan="6" class="al-sub">Kênh Shopee, chưa đối chiếu được bằng file TikTok.</td></tr>';
       if(!x.R) return '<tr>'+name+'<td colspan="5"><span class="tk-none">'+(TK.loading?'Đang tải…':x.api && TK.local?'Chưa nối API. Tạm thời tải file lên để đối chiếu.':x.api?'Chưa có số từ API.':'Chưa có file tháng này.')+'</span></td><td class="tk-act">'+(x.api && !TK.local ? '' : btn(x.ch))+'</td></tr>';
-      var R = x.R, d = R.sys-R.tk, pc = R.tk ? d/R.tk*100 : 0, n = R.issues.length+R.gaps.length+R.days.length, last = x.ranges[x.ranges.length-1], viaApi = last.src==='api';
+      var R = x.R, d = R.sys-R.tk, pc = R.tk ? d/R.tk*100 : 0, last = x.ranges[x.ranges.length-1], viaApi = last.src==='api';
       var src = (viaApi ? '<b>API</b>' : '<b>File</b>')+' '+x.ranges.map(function(g){ return fmtDate(g.from < T.m+'-01' ? T.m+'-01' : g.from)+'–'+fmtDate(g.to > T.m+'-31' ? tkEnd_(T.m) : g.to); }).filter(function(v,i,L){ return L.indexOf(v)===i; }).join(', ')
         + (last.by ? '<br><span class="al-sub">'+esc(last.by)+' tải '+esc(String(last.at||'').slice(8,10)+'/'+String(last.at||'').slice(5,7))+'</span>' : '')
         + (x.miss.length ? '<br><span class="tk-bad">Còn thiếu '+x.miss.length+' ngày: '+x.miss.slice(0,4).map(fmtDate).join(', ')+(x.miss.length>4?'…':'')+'</span>' : '')
         + (R.skipped ? '<br><span class="al-sub">'+R.skipped+' ca chưa đủ số để xét</span>' : '');
-      return '<tr>'+name+'<td>'+src+'</td><td class="num">'+tr_(R.sys)+'</td><td class="num">'+tr_(R.tk)+'</td><td class="num'+(Math.abs(pc)>15?' tk-bad':'')+'">'+(d>0?'+':'')+(Math.round(pc*10)/10).toLocaleString('vi-VN')+'%</td><td>'+(n ? '<span class="al-tag al-tag-ch">'+n+' mục</span>' : '<span class="tk-ok">✓ Khớp</span>')+'<br><span class="al-sub">'+R.checked+' ca đã xét</span></td><td class="tk-act">'+(viaApi?'':btn(x.ch,true))+'</td></tr>';
+      return '<tr>'+name+'<td>'+src+'</td><td class="num">'+tr_(R.sys)+'</td><td class="num">'+tr_(R.tk)+'</td><td class="num'+(Math.abs(pc)>15?' tk-bad':'')+'">'+(d>0?'+':'')+(Math.round(pc*10)/10).toLocaleString('vi-VN')+'%</td><td><span data-tkn="'+esc(x.ch)+'">'+tkCount_([].concat(R.issues, R.gaps, R.days))+'</span><br><span class="al-sub">'+R.checked+' ca đã xét</span></td><td class="tk-act">'+(viaApi?'':btn(x.ch,true))+'</td></tr>';
     }).join('')+'</tbody></table></div>';
-    var rows = T.issues.map(function(x){ var r = x.r;
-      return '<tr class="al-row"><td>'+fmtDate(r.date)+'</td><td><b>'+esc(r.name)+'</b> <span class="al-pos">'+esc(r.position)+'</span><br>'+codeTag(r.id)+'</td><td>'+esc(x.ch)+'<br><span class="al-sub">'+esc(r.start)+'–'+esc(r.end)+nextDay_(r.date,r.start,r.end)+'</span></td><td class="num"><b>'+tr_(x.g)+'</b></td><td class="num">'+tr_(x.exp)+'</td><td class="tk-msg"><span class="tk-sev s'+x.sev+'">'+(x.sev===2?'Ưu tiên':'Cần xem')+'</span> '+tkMsg_(x)+'<br><span class="al-sub">Phiên TikTok: '+tkSess_(x.ss)+'</span></td></tr>'; });
-    rows = rows.concat(T.gaps.map(function(x){ return '<tr class="al-row"><td>'+fmtDate(x.day)+'</td><td class="al-sub">Không có ai</td><td>'+esc(x.ch)+'<br><span class="al-sub">'+DoiChieu.clock(x.s)+'–'+DoiChieu.clock(x.e)+'</span></td><td class="num">–</td><td class="num">–</td><td class="tk-msg"><span class="tk-sev s1">Cần xem</span> <b>Đang live mà không có Host nào chấm công</b> trong '+fmtDur_(x.e-x.s)+'. Có thể Host quên check-in, vào muộn hoặc chọn sai vị trí.</td></tr>'; }));
-    rows = rows.concat(T.days.map(function(x){ return '<tr class="al-row"><td>'+fmtDate(x.day)+'</td><td class="al-sub">Cả đợt live</td><td>'+esc(x.ch)+'<br><span class="al-sub">'+DoiChieu.clock(x.s)+'–'+DoiChieu.clock(x.e)+(DoiChieu.isoOf(x.e)!==x.day?' ('+fmtDate(DoiChieu.isoOf(x.e))+')':'')+'</span></td><td class="num"><b>'+tr_(x.sys)+'</b></td><td class="num">'+tr_(x.tk)+'</td><td class="tk-msg"><span class="tk-sev s1">Cần xem</span> <b>Tổng GMV Host của đợt live lệch '+Math.round((x.sys-x.tk)/Math.max(1,x.tk)*100)+'%</b> nhưng chưa rõ ca nào sai.</td></tr>'; }));
-    $('alTkList').innerHTML = rows.length ? '<h3 class="tk-h3">'+rows.length+' mục cần kiểm tra</h3><div class="table-scroll"><table><thead><tr><th>Ngày</th><th>Nhân sự</th><th>Kênh, giờ</th><th class="num">GMV đã ghi</th><th class="num">TikTok ước</th><th>Vấn đề</th></tr></thead><tbody>'+rows.join('')+'</tbody></table></div><p class="hint">"TikTok ước" chia GMV của phiên theo số phút ca trùng với phiên, nên chỉ dùng để phát hiện ca sai rõ, không dùng thay số ghi của nhân viên.</p>'
+    var issueRow = function(x){ var r = x.r;
+      return '<td>'+fmtDate(r.date)+'</td><td><b>'+esc(r.name)+'</b> <span class="al-pos">'+esc(r.position)+'</span><br>'+codeTag(r.id)+'</td><td>'+esc(x.ch)+'<br><span class="al-sub">'+esc(r.start)+'–'+esc(r.end)+nextDay_(r.date,r.start,r.end)+'</span></td><td class="num" data-l="GMV đã ghi"><b>'+tr_(x.g)+'</b></td><td class="num" data-l="TikTok ước">'+tr_(x.exp)+'</td><td class="tk-msg"><span class="tk-sev s'+x.sev+'">'+(x.sev===2?'Ưu tiên':'Cần xem')+'</span> '+tkMsg_(x)+'<br><span class="al-sub">Phiên TikTok: '+tkSess_(x.ss)+'</span></td>'; };
+    var gapRow = function(x){ return '<td>'+fmtDate(x.day)+'</td><td class="al-sub">Không có ai</td><td>'+esc(x.ch)+'<br><span class="al-sub">'+DoiChieu.clock(x.s)+'–'+DoiChieu.clock(x.e)+'</span></td><td class="num al-nil">–</td><td class="num al-nil">–</td><td class="tk-msg"><span class="tk-sev s1">Cần xem</span> <b>Đang live mà không có Host nào chấm công</b> trong '+fmtDur_(x.e-x.s)+'. Có thể Host quên check-in, vào muộn hoặc chọn sai vị trí.</td>'; };
+    var dayRow = function(x){ return '<td>'+fmtDate(x.day)+'</td><td class="al-sub">Cả đợt live</td><td>'+esc(x.ch)+'<br><span class="al-sub">'+DoiChieu.clock(x.s)+'–'+DoiChieu.clock(x.e)+(DoiChieu.isoOf(x.e)!==x.day?' ('+fmtDate(DoiChieu.isoOf(x.e))+')':'')+'</span></td><td class="num" data-l="GMV đã ghi"><b>'+tr_(x.sys)+'</b></td><td class="num" data-l="TikTok ước">'+tr_(x.tk)+'</td><td class="tk-msg"><span class="tk-sev s1">Cần xem</span> <b>Tổng GMV Host của đợt live lệch '+Math.round((x.sys-x.tk)/Math.max(1,x.tk)*100)+'%</b> nhưng chưa rõ ca nào sai.</td>'; };
+    var all = [].concat(T.issues, T.gaps, T.days);
+    $('alTkList').innerHTML = all.length ? '<h3 class="tk-h3" id="alTkN">'+tkTitle_(all)+'</h3>'+alTable_(all, '<th>Ngày</th><th>Nhân sự</th><th>Kênh, giờ</th><th class="num">GMV đã ghi</th><th class="num">TikTok ước</th><th>Vấn đề</th>', function(x){ return x.r ? issueRow(x) : x.key.indexOf('trong:') === 0 ? gapRow(x) : dayRow(x); }, '')+'<p class="hint">"TikTok ước" chia GMV của phiên theo số phút ca trùng với phiên, nên chỉ dùng để phát hiện ca sai rõ, không dùng thay số ghi của nhân viên.</p>'
       : (T.rows.some(function(x){ return x.R; }) ? '<p class="hint">Các ca đã có số TikTok đều khớp. 👍</p>' : '');
     Array.prototype.forEach.call(box.querySelectorAll('[data-tkup]'), function(b){ b.onclick = function(){ TK.up = b.getAttribute('data-tkup'); $('alTkFile').value = ''; $('alTkFile').click(); }; });
   }
@@ -1926,52 +2067,41 @@
     if(TK.local !== false || !TK.months[month]) return '';
     var keep = [$('alPeriod').value, $('alChannel').value], opt = 'm:'+month; fillAlPeriod(); $('alPeriod').value = opt; $('alChannel').value = '';
     var T = $('alPeriod').value === opt ? tkCompute_() : null; $('alPeriod').value = keep[0]; $('alChannel').value = keep[1]; if(!T) return '';
-    var no = T.rows.filter(function(x){ return !x.shopee && (!x.R || x.miss.length); }).map(function(x){ return x.ch; }), n = T.issues.length+T.gaps.length+T.days.length;
-    return (no.length ? '⚠ Chưa đối chiếu đủ với TikTok: '+no.join(', ')+'.\n' : '')+(n ? '⚠ Còn '+n+' mục lệch với TikTok ở tab Cảnh báo.\n' : '')+(no.length||n ? '\n' : '');
+    var no = T.rows.filter(function(x){ return !x.shopee && (!x.R || x.miss.length); }).map(function(x){ return x.ch; }), n = alOpenN_([].concat(T.issues, T.gaps, T.days));
+    return (no.length ? '⚠ Chưa đối chiếu đủ với TikTok: '+no.join(', ')+'.\n' : '')+(n ? '⚠ Còn '+n+' mục lệch với TikTok chưa xử lý ở tab Cảnh báo.\n' : '')+(no.length||n ? '\n' : '');
   }
 
   function renderAlerts(){
     var box = $('tab-alerts'); if(!box) return;
     fillAlChannel(); fillAlPeriod();
     var d = computeAlerts_();
-    if(AUTH.username && ['owner','lead','admin'].indexOf(AUTH.role) >= 0) tkEnsure_(tkMonth_());
-    var T = tkCompute_(), tkN = T.issues.length + T.gaps.length + T.days.length;
-    var badge = $('alertsTabBadge');
-    var total = d.long.length + d.dups.length + d.gmv.length + tkN;
-    if(badge){ if(total){ badge.textContent = total > 99 ? '99+' : total; badge.style.display=''; } else badge.style.display='none'; }
-    if(box.style.display === 'none') return;
-    $('alSummary').innerHTML = [
-      ['Ca dài hơn 6 tiếng', d.long.length],
-      ['Trùng Host cùng kênh', d.dups.filter(function(x){return x.type==='channel';}).length],
-      ['Một người 2 ca chồng giờ', d.dups.filter(function(x){return x.type==='person';}).length],
-      ['Ca nghi sai số GMV', d.gmv.length],
-      ['Mục lệch với TikTok', tkN]
-    ].map(function(c){ return '<div class="stat"><div class="val">'+c[1]+'</div><div class="lbl">'+c[0]+'</div></div>'; }).join('');
+    if(AUTH.username && ['owner','lead','admin'].indexOf(AUTH.role) >= 0){ alLoad_(); tkEnsure_(tkMonth_()); }
+    var T = tkCompute_(); ALS.cur = { d:d, T:T };
+    if(box.style.display === 'none'){ alCounts_(); return; }
+    alKeep_(function(){ alDraw_(d, T); });
+    alCounts_();
+    Array.prototype.forEach.call(box.querySelectorAll('.al-note'), function(t){ if(t.value.length > 26 || t.value.indexOf('\n') >= 0) alGrow_(t); });
+  }
+  function alDraw_(d, T){
+    $('alErr').style.display = ALS.err ? '' : 'none';
     tkRender_(T);
-    $('alGmv').innerHTML = !d.gmv.length ? '<p class="hint">Không có ca nào nghi sai số GMV trong kỳ đã chọn. 👍</p>' :
-      '<div class="table-scroll"><table><thead><tr><th>Ngày</th><th>Nhân sự</th><th>Kênh</th><th>Giờ</th><th>GMV đầu → cuối</th><th>Nội dung cảnh báo</th></tr></thead><tbody>' +
-      d.gmv.map(function(x){
-        var r = x.r;
-        return '<tr class="al-row"><td>'+fmtDate(r.date)+'</td><td><b>'+esc(r.name)+'</b> <span class="al-pos">'+esc(r.position)+'</span><br>'+codeTag(r.id)+'</td><td>'+esc(r.channel)+'</td>' +
-          '<td>'+esc(r.start)+'–'+(r.open ? '<span class="badge-live">đang live</span>' : esc(r.end))+'</td>' +
-          '<td>'+fmtVND(r.gmvStart)+(r.open ? '' : ' → '+fmtVND(r.gmvEnd))+'</td>' +
-          '<td class="al-msg">'+x.msgs.map(function(m){ return '<div>• '+esc(m)+'</div>'; }).join('')+'</td></tr>';
-      }).join('') + '</tbody></table></div>';
-    $('alLong').innerHTML = !d.long.length ? '<p class="hint">Không có ca nào dài hơn 6 tiếng trong kỳ đã chọn. 👍</p>' :
-      '<div class="table-scroll"><table><thead><tr><th>Ngày</th><th>Nhân sự</th><th>Kênh</th><th>Vị trí</th><th>Giờ</th><th>Thời lượng</th></tr></thead><tbody>' +
-      d.long.map(function(x){
-        var r = x.r;
-        return '<tr class="al-row"><td>'+fmtDate(r.date)+'</td><td><b>'+esc(r.name)+'</b><br>'+codeTag(r.id)+'</td><td>'+esc(r.channel)+'</td><td>'+esc(r.position)+'</td>' +
-          '<td>'+esc(r.start)+'–'+(r.open ? '<span class="badge-live">đang live</span>' : esc(r.end))+'</td>' +
-          '<td><span class="al-dur">'+fmtDur_(x.dur)+'</span>'+(r.open ? ' <span class="al-sub">(chưa check-out)</span>' : '')+'</td></tr>';
-      }).join('') + '</tbody></table></div>';
-    $('alDup').innerHTML = !d.dups.length ? '<p class="hint">Không có ca Host nào trùng giờ trong kỳ đã chọn. 👍</p>' :
-      '<div class="table-scroll"><table><thead><tr><th>Ngày</th><th>Loại</th><th>Ca 1</th><th>Ca 2</th><th>Trùng</th></tr></thead><tbody>' +
-      d.dups.map(function(x){
-        return '<tr class="al-row"><td>'+fmtDate(x.a.date)+(x.b.date !== x.a.date ? ' → '+fmtDate(x.b.date) : '')+'</td>' +
-          '<td>'+(x.type==='channel' ? '<span class="al-tag al-tag-ch">Cùng kênh</span>' : '<span class="al-tag al-tag-p">Một người 2 ca</span>')+'</td>' +
-          '<td>'+alShiftCell_(x.a)+'</td><td>'+alShiftCell_(x.b)+'</td><td><span class="al-dur">'+fmtDur_(x.ov)+'</span></td></tr>';
-      }).join('') + '</tbody></table></div>';
+    var time = function(r){ return '<td>'+esc(r.start)+'–'+(r.open ? '<span class="badge-live">đang live</span>' : esc(r.end))+'</td>'; };
+    $('alGmv').innerHTML = alTable_(d.gmv, '<th>Ngày</th><th>Nhân sự</th><th>Kênh</th><th>Giờ</th><th>GMV đầu → cuối</th><th>Nội dung cảnh báo</th>', function(x){
+      var r = x.r;
+      return '<td>'+fmtDate(r.date)+'</td><td><b>'+esc(r.name)+'</b> <span class="al-pos">'+esc(r.position)+'</span><br>'+codeTag(r.id)+'</td><td>'+esc(r.channel)+'</td>'+time(r)
+        + '<td>'+fmtVND(r.gmvStart)+(r.open ? '' : ' → '+fmtVND(r.gmvEnd))+'</td>'
+        + '<td class="al-msg">'+x.msgs.map(function(m){ return '<div>• '+esc(m)+'</div>'; }).join('')+'</td>';
+    }, 'Không có ca nào nghi sai số GMV trong kỳ đã chọn. 👍');
+    $('alLong').innerHTML = alTable_(d.long, '<th>Ngày</th><th>Nhân sự</th><th>Kênh</th><th>Vị trí</th><th>Giờ</th><th>Thời lượng</th>', function(x){
+      var r = x.r;
+      return '<td>'+fmtDate(r.date)+'</td><td><b>'+esc(r.name)+'</b><br>'+codeTag(r.id)+'</td><td>'+esc(r.channel)+'</td><td>'+esc(r.position)+'</td>'+time(r)
+        + '<td><span class="al-dur">'+fmtDur_(x.dur)+'</span>'+(r.open ? ' <span class="al-sub">(chưa check-out)</span>' : '')+'</td>';
+    }, 'Không có ca nào dài hơn 6 tiếng trong kỳ đã chọn. 👍');
+    $('alDup').innerHTML = alTable_(d.dups, '<th>Ngày</th><th>Loại</th><th>Ca 1</th><th>Ca 2</th><th>Trùng</th>', function(x){
+      return '<td>'+fmtDate(x.a.date)+(x.b.date !== x.a.date ? ' → '+fmtDate(x.b.date) : '')+'</td>'
+        + '<td>'+(x.type==='channel' ? '<span class="al-tag al-tag-ch">Cùng kênh</span>' : '<span class="al-tag al-tag-p">Một người 2 ca</span>')+'</td>'
+        + '<td>'+alShiftCell_(x.a)+'</td><td>'+alShiftCell_(x.b)+'</td><td><span class="al-dur">'+fmtDur_(x.ov)+'</span></td>';
+    }, 'Không có ca Host nào trùng giờ trong kỳ đã chọn. 👍');
   }
 
   /* ===================== TỔNG QUAN ===================== */
@@ -4730,6 +4860,7 @@
     bindPeriod('filterPeriod','filterFrom','filterTo', onHistFilterChange_);
     bindPeriod('ovPeriod','ovFrom','ovTo', renderOverview);
     bindPeriod('alPeriod','alFrom','alTo', renderAlerts);
+    bindAlerts_();
     if($('alChannel')) $('alChannel').addEventListener('change', renderAlerts);
     if($('alTkFile')) $('alTkFile').addEventListener('change', function(){ tkFile_(this.files && this.files[0]); });
     if($('alMinOverlap')) $('alMinOverlap').addEventListener('change', renderAlerts);
