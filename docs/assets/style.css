@@ -737,3 +737,19 @@ body.ck-has-draft #toasts { bottom:96px; }
 @media (hover:hover){ .cf-line:hover .cf-only { opacity:1; pointer-events:auto; } .cf-line:hover .cf-val { visibility:hidden; } }
 .cf-only:focus-visible { opacity:1; pointer-events:auto; }
 @media (max-width:560px){ .chan-filter-btn { width:100%; } }
+
+/* ===== Tổng quan: chi tiết nhân sự theo kênh và vị trí ===== */
+.ov-staff-head { display:flex; align-items:center; flex-wrap:wrap; gap:10px 14px; margin-bottom:12px; }
+.ov-staff-head h2 { flex:1 1 260px; margin:0; }
+.seg { display:inline-flex; gap:3px; padding:3px; border-radius:11px; background:var(--field); }
+.seg button { border:none; border-radius:9px; padding:8px 14px; background:none; color:var(--text-dim); font-family:inherit; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap; }
+.seg button[aria-pressed="true"] { background:#fff; color:#6236c2; box-shadow:0 1px 4px rgba(31,36,53,.14); }
+.seg button:focus-visible, .ov-sort:focus-visible { outline:2px solid var(--accent-2); outline-offset:1px; }
+#ovStaffQ { width:200px; padding:10px 13px; font-size:13.5px; }
+.ov-staff-scroll { max-height:640px; overflow:auto; }
+.ov-staff-scroll thead th { position:sticky; top:0; z-index:2; background:#fff; }
+.ov-staff-scroll tr.ov-first > td { border-top:2px solid var(--line); }
+.ov-sort { border:none; background:none; padding:4px 0; font:inherit; letter-spacing:inherit; text-transform:inherit; color:inherit; cursor:pointer; white-space:nowrap; }
+.ov-sort span { opacity:.45; font-size:.9em; }
+.ov-sort.on { color:#6236c2; } .ov-sort.on span { opacity:1; }
+@media (max-width:560px){ #ovStaffQ { width:100%; } .ov-staff-head .seg { width:100%; } .ov-staff-head .seg button { flex:1; } }

@@ -2063,40 +2063,44 @@
         }).join('')
       + '</tbody></table></div>') : '<div class="empty">Chưa có dữ liệu kênh.</div>';
 
-    // Chi tiết nhân sự, chia theo từng kênh
-    var byNC = {}, totalByName = {};
-    rows.forEach(function(r){
-      byNC[r.name] = byNC[r.name] || {};
-      var o = byNC[r.name][r.channel] = byNC[r.name][r.channel] || {h:0,g:0};
-      o.h += Number(r.hours)||0; o.g += Number(r.gmv)||0;
-      var t = totalByName[r.name] = totalByName[r.name] || {h:0,g:0};
-      t.h += Number(r.hours)||0; t.g += Number(r.gmv)||0;
+    state.ovStaffRows = rows;
+    renderOvStaff_();
+  }
+
+  /* ---------- Chi tiết nhân sự theo kênh và vị trí ----------
+   * Mỗi dòng = 1 nhân sự × 1 kênh × 1 vị trí. Tách Host và Trợ live vì GMV cùng một ca được ghi cho cả hai, trộn lại thì GMV/h không có nghĩa. */
+  var OVS = { pos:'', sort:'g', q:'' };
+  function ovPos_(p){ return /host/i.test(p) ? 'host' : 'tro'; }
+  function renderOvStaff_(){
+    var el = $('ovStaff'); if(!el) return;
+    var P = {}, q = normName(OVS.q||'');
+    (state.ovStaffRows||[]).forEach(function(r){
+      var pos = ovPos_(r.position); if(OVS.pos && pos !== OVS.pos) return;
+      if(q && normName(r.name).indexOf(q) < 0) return;
+      var p = P[r.name] = P[r.name] || { name:r.name, h:0, g:0, rows:{} }, k = r.channel+'|'+pos;
+      var o = p.rows[k] = p.rows[k] || { ch:r.channel, pos:pos, h:0, g:0 };
+      o.h += Number(r.hours)||0; o.g += Number(r.gmv)||0; p.h += Number(r.hours)||0; p.g += Number(r.gmv)||0;
     });
-    var names = Object.keys(byNC).sort(function(a,b){ return totalByName[b].g - totalByName[a].g; });
-    $('ovStaff').innerHTML = names.length ? (
-      '<div class="table-scroll"><table><thead><tr>'
-      + '<th>Nhân sự</th><th>Kênh</th><th>Giờ live</th><th>GMV</th><th>GMV/h</th><th>NMV-VAT</th>'
-      + '</tr></thead><tbody>'
-      + names.map(function(name){
-          var chans = Object.keys(byNC[name]).sort(function(a,b){ return byNC[name][b].g - byNC[name][a].g; });
-          var t = totalByName[name];
-          return chans.map(function(ch, idx){
-            var o = byNC[name][ch];
-            var gph = o.h ? o.g/o.h : 0;
-            var cell0 = (idx === 0)
-              ? '<td rowspan="'+chans.length+'" style="vertical-align:top"><div style="font-weight:600">'+esc(name)+'</div>'
-                + '<div style="font-size:11.5px;color:var(--text-faint)">Tổng: '+fmtHours(t.h)+'h · '+fmtVND(t.g)+'đ</div></td>'
-              : '';
-            return '<tr'+(idx===0?' style="border-top:2px solid var(--line)"':'')+'>'
-              + cell0
-              + '<td><span class="chan"><span class="dot" style="background:'+channelColor(ch)+'"></span>'+esc(ch)+'</span></td>'
-              + '<td class="num">'+fmtHours(o.h)+'h</td>'
-              + '<td class="num gmv">'+fmtVND(o.g)+'</td>'
-              + '<td class="num">'+fmtVND(Math.round(gph))+'</td>'
-              + '<td class="num">'+fmtVND(Math.round(nmvVat(o.g)))+'</td></tr>';
+    var val = function(o){ return OVS.sort==='h' ? o.h : OVS.sort==='gph' ? (o.h ? o.g/o.h : 0) : o.g; }, by = function(a,b){ return val(b)-val(a) || b.g-a.g; };
+    var L = Object.keys(P).map(function(n){ return P[n]; }).sort(by);
+    Array.prototype.forEach.call(document.querySelectorAll('#ovStaffPos [data-pos]'), function(b){ b.setAttribute('aria-pressed', b.getAttribute('data-pos') === OVS.pos); });
+    if(!L.length){ el.innerHTML = '<div class="empty">'+((OVS.q||OVS.pos) ? 'Không có nhân sự nào khớp bộ lọc.' : 'Chưa có dữ liệu nhân sự.')+'</div>'; return; }
+    var th = function(k, t){ var on = OVS.sort===k; return '<th'+(on?' aria-sort="descending"':'')+'><button type="button" class="ov-sort'+(on?' on':'')+'" data-ovsort="'+k+'" title="Sắp xếp theo '+t+', từ cao xuống">'+t+' <span aria-hidden="true">'+(on?'▼':'↕')+'</span></button></th>'; };
+    var old = el.querySelector('.ov-staff-scroll'), top = old ? old.scrollTop : 0;
+    el.innerHTML = '<div class="table-scroll ov-staff-scroll"><table><thead><tr><th>Nhân sự</th><th>Kênh</th><th>Vị trí</th>'+th('h','Giờ live')+th('g','GMV')+th('gph','GMV/h')+'<th>NMV-VAT</th></tr></thead><tbody>'
+      + L.map(function(p){
+          var rs = Object.keys(p.rows).map(function(k){ return p.rows[k]; }).sort(by);
+          return rs.map(function(o, i){
+            return '<tr'+(i===0?' class="ov-first"':'')+'>'
+              + (i===0 ? '<td rowspan="'+rs.length+'" style="vertical-align:top"><div style="font-weight:600">'+esc(p.name)+'</div><div style="font-size:11.5px;color:var(--text-faint)">Tổng: '+fmtHours(p.h)+'h · '+fmtVND(p.g)+'đ</div></td>' : '')
+              + '<td><span class="chan"><span class="dot" style="background:'+channelColor(o.ch)+'"></span>'+esc(o.ch)+'</span></td>'
+              + '<td><span class="pill '+(o.pos==='host'?'host':'la')+'">'+(o.pos==='host'?'Host':'Trợ live')+'</span></td>'
+              + '<td class="num">'+fmtHours(o.h)+'h</td><td class="num gmv">'+fmtVND(o.g)+'</td>'
+              + '<td class="num">'+fmtVND(Math.round(o.h ? o.g/o.h : 0))+'</td><td class="num">'+fmtVND(Math.round(nmvVat(o.g)))+'</td></tr>';
           }).join('');
-        }).join('')
-      + '</tbody></table></div>') : '<div class="empty">Chưa có dữ liệu nhân sự.</div>';
+        }).join('') + '</tbody></table></div>';
+    el.querySelector('.ov-staff-scroll').scrollTop = top;
+    Array.prototype.forEach.call(el.querySelectorAll('[data-ovsort]'), function(b){ b.onclick = function(){ OVS.sort = b.getAttribute('data-ovsort'); renderOvStaff_(); var s = el.querySelector('.ov-staff-scroll'); if(s) s.scrollTop = 0; var nb = el.querySelector('[data-ovsort="'+OVS.sort+'"]'); if(nb) nb.focus({ preventScroll:true }); }; });
   }
 
   // NMV-VAT = (GMV / 1,08) × 70%
@@ -4778,6 +4782,8 @@
     if($('payCalcBtn')) $('payCalcBtn').addEventListener('click', function(){ updateAndCalc(); });
     if($('payExportBtn')) $('payExportBtn').addEventListener('click', exportPayrollXlsxUI);
     if($('payLockBtn')) $('payLockBtn').addEventListener('click', lockPayrollMonthUI);
+    if($('ovStaffPos')) $('ovStaffPos').addEventListener('click', function(e){ var b = e.target.closest('[data-pos]'); if(b){ OVS.pos = b.getAttribute('data-pos'); renderOvStaff_(); } });
+    if($('ovStaffQ')) $('ovStaffQ').addEventListener('input', function(){ OVS.q = this.value.trim(); renderOvStaff_(); });
     if($('payChannelFilterBtn')) $('payChannelFilterBtn').addEventListener('click', function(e){
       e.stopPropagation();
       var menu = $('payChannelFilterMenu'); if(!menu) return;

@@ -705,7 +705,11 @@
         <div id="ovChannels"></div>
       </div>
       <div class="card" style="margin-top:20px;">
-        <h2>Chi tiết nhân sự theo kênh</h2>
+        <div class="ov-staff-head">
+          <h2>Chi tiết nhân sự theo kênh và vị trí</h2>
+          <div class="seg" id="ovStaffPos" role="group" aria-label="Lọc theo vị trí"><button type="button" data-pos="" aria-pressed="true">Tất cả</button><button type="button" data-pos="host" aria-pressed="false">Host</button><button type="button" data-pos="tro" aria-pressed="false">Trợ live</button></div>
+          <input type="search" id="ovStaffQ" placeholder="Tìm nhân sự…" aria-label="Tìm nhân sự">
+        </div>
         <div id="ovStaff"></div>
       </div>
     </section>
