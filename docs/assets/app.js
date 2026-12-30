@@ -3833,13 +3833,12 @@
   function fxRender_(){
     var el = $('fixedSalaryList'); if(!el || !FX.month) return;
     FX.people.forEach(function(p){ if(!p.items.length) p.items.push({ channel:'', amount:0, note:'' }); });
-    var L = fxVisible_(), old = el.querySelector('.fx-scroll'), top = old ? old.scrollTop : 0;
+    var L = fxVisible_();
     if(!FX.people.length) el.innerHTML = '<div class="empty"><div class="big">💼</div>Chưa có nhân sự lương cứng đang hoạt động. Thêm ở tab <b>Quản lý</b>.</div>';
     else if(!L.length) el.innerHTML = '<div class="empty">Không có nhân sự nào khớp bộ lọc.</div>';
     else {
       el.innerHTML = '<div class="fx-scroll"><table class="fx-table"><thead><tr><th class="fx-who">Nhân sự</th><th class="fx-ch">Kênh</th><th class="fx-amt">Lương cứng</th><th class="fx-note">Ghi chú</th><th class="fx-act"></th></tr></thead><tbody>'
         + L.map(function(p){ var pi = FX.people.indexOf(p); return p.items.map(function(it, i){ return fxRowHTML_(p, pi, it, i, p.items.length); }).join(''); }).join('')+'</tbody></table></div>';
-      el.querySelector('.fx-scroll').scrollTop = top;
     }
     fxHead_();
   }
