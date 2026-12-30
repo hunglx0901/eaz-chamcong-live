@@ -462,20 +462,25 @@
     (state.requests||[]).forEach(function(q){ if(q.status==='cho_duyet') m[q.shiftId] = q; });
     return m;
   }
-  function reqDiffHTML(q){
-    var rows = [], dc = reqDate_(q);
-    if(dc) rows.push(diffRow_('Ngày check-in', fmtDMY_(dc.from), fmtDMY_(dc.to)));
+  /** Các trường nhân viên xin đổi: [tên trường, giá trị cũ, giá trị mới]. */
+  function reqDiffs_(q){
+    var rows = [], dc = reqDate_(q), add = function(k, o, n){ rows.push([k, o, n]); };
+    if(dc) add('Ngày check-in', fmtDMY_(dc.from), fmtDMY_(dc.to));
     var outO = outDate_(dc ? dc.from : q.date, q.startOld, q.endOld), outN = outDate_(dc ? dc.to : q.date, q.startNew, q.endNew);
-    if(outN && outO !== outN) rows.push(diffRow_('Ngày check-out', outO ? fmtDMY_(outO) : '(chưa có)', fmtDMY_(outN)));
-    if(q.startNew !== q.startOld) rows.push(diffRow_('Giờ bắt đầu', q.startOld||'(chưa có)', q.startNew||'(chưa có)'));
-    if(q.endNew !== q.endOld) rows.push(diffRow_('Giờ kết thúc', q.endOld||'(chưa có)', q.endNew));
-    if(q.positionNew && q.positionNew !== q.positionOld) rows.push(diffRow_('Vị trí', q.positionOld||'(chưa có)', q.positionNew));
-    if(q.channelNew && q.channelNew !== q.channelOld) rows.push(diffRow_('Kênh', q.channelOld||'(chưa có)', q.channelNew));
-    if(q.gmvStartNew !== q.gmvStartOld) rows.push(diffRow_('GMV đầu ca', fmtVND(q.gmvStartOld)+'đ', fmtVND(q.gmvStartNew)+'đ'));
-    if(q.gmvEndNew !== q.gmvEndOld) rows.push(diffRow_('GMV cuối ca', fmtVND(q.gmvEndOld)+'đ', fmtVND(q.gmvEndNew)+'đ'));
-    if(q.noteNew !== q.noteOld && noteText_(q.noteNew) !== noteText_(q.noteOld)) rows.push(diffRow_('Ghi chú', noteText_(q.noteOld)||'(trống)', noteText_(q.noteNew)||'(trống)'));
+    if(outN && outO !== outN) add('Ngày check-out', outO ? fmtDMY_(outO) : '(chưa có)', fmtDMY_(outN));
+    if(q.startNew !== q.startOld) add('Giờ bắt đầu', q.startOld||'(chưa có)', q.startNew||'(chưa có)');
+    if(q.endNew !== q.endOld) add('Giờ kết thúc', q.endOld||'(chưa có)', q.endNew);
+    if(q.positionNew && q.positionNew !== q.positionOld) add('Vị trí', q.positionOld||'(chưa có)', q.positionNew);
+    if(q.channelNew && q.channelNew !== q.channelOld) add('Kênh', q.channelOld||'(chưa có)', q.channelNew);
+    if(q.gmvStartNew !== q.gmvStartOld) add('GMV đầu ca', fmtVND(q.gmvStartOld)+'đ', fmtVND(q.gmvStartNew)+'đ');
+    if(q.gmvEndNew !== q.gmvEndOld) add('GMV cuối ca', fmtVND(q.gmvEndOld)+'đ', fmtVND(q.gmvEndNew)+'đ');
+    if(q.noteNew !== q.noteOld && noteText_(q.noteNew) !== noteText_(q.noteOld)) add('Ghi chú', noteText_(q.noteOld)||'(trống)', noteText_(q.noteNew)||'(trống)');
+    return rows;
+  }
+  function reqDiffHTML(q){
+    var rows = reqDiffs_(q);
     if(!rows.length) return '<div class="req-diff"><div class="req-diff-empty">Không có thay đổi nào được ghi nhận.</div></div>';
-    return '<div class="req-changes-title">Thay đổi đề xuất</div><div class="req-diff">'+rows.join('')+'</div>';
+    return '<div class="req-changes-title">Thay đổi đề xuất</div><div class="req-diff">'+rows.map(function(d){ return diffRow_(d[0], d[1], d[2]); }).join('')+'</div>';
   }
   function diffRow_(label, oldV, newV){
     return '<div class="req-diff-row"><span class="req-diff-lbl">'+esc(label)+'</span>'
@@ -509,83 +514,120 @@
     + '</div>';
   }
 
-  // Card duyệt/theo dõi (Owner/Lead duyệt; Lead Live chỉ theo dõi)
+  /* ----- Bảng yêu cầu chờ duyệt (Owner/Lead duyệt; Lead Live chỉ theo dõi) -----
+   * Mỗi yêu cầu 1 dòng, cuộn trong khung, lọc theo kênh và tìm theo tên/mã ca.
+   * Dòng đã tích được nhớ khi đổi bộ lọc, nhưng "Duyệt các mục đã chọn" CHỈ duyệt dòng đang hiện trên bảng. */
+  var RQF = { ch:'', q:'', sel:{} };
+  function reqPending_(){ return (state.requests||[]).filter(function(q){ return q.status==='cho_duyet' && q.canView && !q.mine; }); }
+  function reqVisible_(pend){
+    var code = codeQuery_(RQF.q), t = normName(RQF.q);
+    return pend.filter(function(q){
+      if(RQF.ch && q.channel !== RQF.ch) return false;
+      return !t || normName(q.requester+' '+(q.shift ? q.shift.name : '')).indexOf(t) >= 0 || !!(code && shiftKey_(q.shiftId).indexOf(code) === 0);
+    });
+  }
+  function reqPicked_(){ return reqVisible_(reqPending_()).filter(function(q){ return q.canApprove && RQF.sel[q.id]; }); }
+  function posPill_(p){ return '<span class="pill '+(/host/i.test(p)?'host':'la')+'">'+(/host/i.test(p)?'Host':'Trợ live')+'</span>'; }
+  function reqRowHTML_(q, bulk){
+    var s = q.shift, del = s && wantsDelete_(q), diffs = reqDiffs_(q), other = s && normName(s.name) !== normName(q.requester);
+    var now = !s ? '<span class="rq-warn">Ca không còn trong hệ thống. Bấm Từ chối để đóng yêu cầu.</span>'
+      : '<div class="rq-time">'+esc(s.start)+' – '+esc(s.end||'(đang live)')+nextDay_(s.date, s.start, s.end)+'</div>'
+        + '<div class="rq-sub"><span>GMV đầu '+fmtVND(s.gmvStart)+'đ ·</span> <span>cuối '+fmtVND(s.gmvEnd)+'đ</span></div>'
+        + (s.note ? '<div class="rq-sub rq-note">Ghi chú: '+esc(s.note)+'</div>' : '');
+    var chg = (diffs.length ? diffs.map(function(d){
+        var note = d[0]==='Ghi chú', v = d[0]==='Vị trí' ? function(x){ return /host/i.test(x) ? 'Host' : /^\(/.test(x) ? x : 'Trợ live'; } : String;
+        return '<div class="rq-chg'+(note?' note':'')+'"><span class="k">'+esc(d[0])+'</span><span>'+(note && d[1]==='(trống)' ? '' : '<span class="req-old">'+esc(v(d[1]))+'</span> <span class="req-arrow">→</span> ')+'<span class="req-new">'+esc(v(d[2]))+'</span></span></div>';
+      }).join('') : '<span class="rq-sub">Không có thay đổi nào được ghi nhận.</span>')
+      + (q.canApprove && del ? '<div class="rq-warn"><b>Xin xoá ca.</b> Bấm Duyệt chỉ lưu ghi chú, ca vẫn còn.</div>' : '');
+    var act = q.canApprove
+      ? '<div class="rq-btns"><button type="button" class="btn-approve" data-approve="'+esc(q.id)+'">✓ Duyệt</button><button type="button" class="btn-reject" data-reject="'+esc(q.id)+'">✕ Từ chối</button>'
+        + (del && PERM.canDel ? '<button type="button" class="btn-reqdel" data-reqdel="'+esc(q.shiftId)+'">🗑 Xoá ca</button>' : '')+'</div>'
+      : '<span class="rq-sub">👁 Chờ Owner/Lead duyệt</span>';
+    return '<tr class="rq-row'+(RQF.sel[q.id] && q.canApprove && bulk ? ' on' : '')+'" data-rq="'+esc(q.id)+'">'
+      + (bulk ? '<td class="rq-cb">'+(q.canApprove ? '<input type="checkbox" class="req-bulk-cb" value="'+esc(q.id)+'" aria-label="Chọn yêu cầu của '+esc(q.requester)+', ca '+shiftCode(q.shiftId)+'"'+(RQF.sel[q.id]?' checked':'')+'>' : '')+'</td>' : '')
+      + '<td class="rq-who"><b>'+esc(q.requester)+'</b>'+(s ? ' '+posPill_(s.position) : '')+'<div class="rq-sub">Gửi '+esc(fmtDate(q.submittedAt))+' '+esc((q.submittedAt||'').slice(11,16))+(other ? ' · ca của '+esc(s.name) : '')+'</div></td>'
+      + '<td class="rq-ca"><span class="chan"><span class="dot" style="background:'+channelColor(q.channel)+'"></span>'+esc(q.channel)+'</span><div class="rq-sub">'+esc(fmtDate(q.date))+' '+codeTag(q.shiftId)+'</div></td>'
+      + '<td class="rq-now">'+now+'</td><td class="rq-diff">'+chg+'</td>'
+      + '<td class="rq-act">'+act+'</td></tr>';
+  }
   function renderApprovals(){
     var card = $('reqApproveCard'); if(!card) return;
-    var pend = (state.requests||[]).filter(function(q){ return q.status==='cho_duyet' && q.canView && !q.mine; });
+    var pend = reqPending_();
     // Badge số đếm trên nút tab "Chấm công"
     var badge = $('dashTabBadge');
     if(badge){
       if(pend.length){ badge.textContent = pend.length; badge.style.display=''; }
       else badge.style.display='none';
     }
-    if(!pend.length){ card.style.display='none'; return; }
+    var keep = {}; pend.forEach(function(q){ if(RQF.sel[q.id]) keep[q.id] = 1; }); RQF.sel = keep;
+    if(!pend.length){ card.style.display='none'; RQF.ch = ''; RQF.q = ''; if($('reqQ')) $('reqQ').value = ''; return; }
     card.style.display='';
     $('reqApproveCount').textContent = pend.length;
-    var approvable = pend.filter(function(q){ return q.canApprove; });
-    var toolbar = $('reqBulkToolbar');
-    if(toolbar) toolbar.style.display = approvable.length > 1 ? '' : 'none';
-    $('reqApproveList').innerHTML = pend.map(function(q){
-      var actions = q.canApprove
-        ? (q.shift && wantsDelete_(q) ? '<div class="req-del-hint"><b>Nhân viên xin xoá ca.</b> Bấm Duyệt chỉ lưu ghi chú, ca vẫn còn. Muốn xoá thì bấm Xoá ca.</div>' : '')
-          + '<div class="req-acts">'
-            + (q.shift && PERM.canDel && wantsDelete_(q) ? '<button class="btn-reqdel" data-reqdel="'+esc(q.shiftId)+'">🗑 Xoá ca</button>' : '')
-            + '<button class="btn-approve" data-approve="'+q.id+'">✓ Duyệt</button>'
-            + '<button class="btn-reject" data-reject="'+q.id+'">✕ Từ chối</button>'
-          + '</div>'
-        : '<div class="req-viewonly">👁 Chỉ theo dõi — chờ Owner/Lead duyệt</div>';
-      var content = '<div class="req-head">'
-          + '<div><b>'+esc(q.requester)+'</b> · <span class="chan"><span class="dot" style="background:'+channelColor(q.channel)+'"></span>'+esc(q.channel)+'</span></div>'
-          + '<div class="req-when">'+esc(fmtDate(q.date))+' · gửi '+esc((q.submittedAt||'').slice(11,16))+'</div>'
-        + '</div>'
-        + reqShiftCtxHTML(q)
-        + reqDiffHTML(q)
-        + actions;
-      if(q.canApprove && approvable.length > 1){
-        return '<div class="req-item" data-rq="'+q.id+'">'
-          + '<div class="req-item-cb">'
-            + '<input type="checkbox" class="req-bulk-cb" value="'+q.id+'">'
-            + '<div class="req-item-body">'+content+'</div>'
-          + '</div>'
-        + '</div>';
-      }
-      return '<div class="req-item" data-rq="'+q.id+'">'+content+'</div>';
-    }).join('');
-    Array.prototype.forEach.call($('reqApproveList').querySelectorAll('[data-approve]'), function(b){ b.onclick=function(){ approveReq(b.getAttribute('data-approve')); }; });
-    Array.prototype.forEach.call($('reqApproveList').querySelectorAll('[data-reject]'),  function(b){ b.onclick=function(){ rejectReq(b.getAttribute('data-reject')); }; });
-    Array.prototype.forEach.call($('reqApproveList').querySelectorAll('[data-reqdel]'),  function(b){ b.onclick=function(){ removeShift(b.getAttribute('data-reqdel')); }; });
-    bindReqBulkEvents();
-  }
 
-  /** Toolbar "Chọn tất cả / Duyệt các mục đã chọn" cho danh sách yêu cầu chờ duyệt. */
-  function bindReqBulkEvents(){
-    var toolbar = $('reqBulkToolbar'); if(!toolbar) return;
-    var selectAll = $('reqSelectAll');
-    var countEl = $('reqBulkCount');
-    var btn = $('reqBulkApproveBtn');
-    function getCbs(){ return Array.prototype.slice.call(document.querySelectorAll('.req-bulk-cb')); }
-    function updateCount(){
-      var cbs = getCbs();
-      var checked = cbs.filter(function(c){ return c.checked; });
-      if(countEl) countEl.textContent = checked.length + ' mục đã chọn';
-      if(btn) btn.disabled = checked.length === 0;
-      if(selectAll) selectAll.checked = cbs.length > 0 && checked.length === cbs.length;
+    var cnt = {}; pend.forEach(function(q){ cnt[q.channel] = (cnt[q.channel]||0) + 1; });
+    if(RQF.ch && !cnt[RQF.ch]) cnt[RQF.ch] = 0; // kênh vừa duyệt hết: giữ nguyên bộ lọc, không tự nhảy sang kênh khác
+    var chans = Object.keys(cnt).sort(function(a,b){ return cnt[b]-cnt[a] || a.localeCompare(b,'vi'); });
+    $('reqChannel').innerHTML = '<option value="">Tất cả kênh ('+pend.length+')</option>'+chans.map(function(c){ return '<option value="'+esc(c)+'">'+esc(c)+' ('+cnt[c]+')</option>'; }).join('');
+    $('reqChannel').value = RQF.ch;
+    $('reqChannel').style.display = chans.length > 1 ? '' : 'none';
+
+    var rows = reqVisible_(pend), bulk = pend.filter(function(q){ return q.canApprove; }).length > 1, el = $('reqApproveList');
+    $('reqBulkToolbar').style.display = bulk && rows.some(function(q){ return q.canApprove; }) ? '' : 'none';
+    if(!rows.length){
+      el.innerHTML = '<div class="empty">'+(RQF.q ? 'Không có yêu cầu nào khớp “'+esc(RQF.q)+'”'+(RQF.ch?' ở kênh '+esc(RQF.ch):'')+'.' : 'Kênh '+esc(RQF.ch)+' không còn yêu cầu chờ duyệt.')
+        + '<br><button type="button" class="btn-ghost" id="reqClear" style="margin-top:10px">Xem tất cả yêu cầu</button></div>';
+      reqBulkSync_(); return;
     }
-    getCbs().forEach(function(cb){ cb.onchange = updateCount; });
-    if(selectAll) selectAll.onchange = function(){
-      getCbs().forEach(function(cb){ cb.checked = selectAll.checked; });
-      updateCount();
-    };
-    if(btn) btn.onclick = function(){
-      var ids = getCbs().filter(function(c){ return c.checked; }).map(function(c){ return c.value; });
-      if(!ids.length) return;
-      var xin = (state.requests||[]).filter(function(q){ return ids.indexOf(q.id)>=0 && q.shift && wantsDelete_(q); }).length;
-      confirmDialog('Duyệt '+ids.length+' yêu cầu đã chọn? Dữ liệu các ca sẽ được cập nhật.'+(xin?'\n\n⚠ Có '+xin+' yêu cầu xin xoá ca. Duyệt hàng loạt không xoá ca, bạn cần bấm Xoá ca ở từng yêu cầu đó.':''), function(){
-        bulkApproveRequests(ids);
-      });
-    };
-    updateCount();
+    var old = el.querySelector('.rq-scroll'), top = old ? old.scrollTop : 0;
+    el.innerHTML = '<div class="table-scroll rq-scroll" tabindex="0" role="region" aria-label="Danh sách yêu cầu chờ duyệt"><table class="rq-table"><thead><tr>'+(bulk?'<th class="rq-cb"></th>':'')
+      + '<th>Nhân sự</th><th>Ca</th><th>Đang ghi nhận</th><th>Xin đổi thành</th><th class="rq-act">Thao tác</th></tr></thead><tbody>'
+      + rows.map(function(q){ return reqRowHTML_(q, bulk); }).join('')+'</tbody></table></div>';
+    el.querySelector('.rq-scroll').scrollTop = top;
+    reqBulkSync_();
   }
+  /** Đổi bộ lọc: vẽ lại từ đầu bảng. */
+  function reqFilter_(ch, q){ RQF.ch = ch; RQF.q = q; var s = document.querySelector('#reqApproveList .rq-scroll'); if(s) s.scrollTop = 0; renderApprovals(); }
+  /** Số đang chọn, ô "Chọn tất cả" và nút duyệt: tính theo các dòng đang hiện. */
+  function reqBulkSync_(){
+    var can = reqVisible_(reqPending_()).filter(function(q){ return q.canApprove; }).length, n = reqPicked_().length, all = $('reqSelectAll');
+    $('reqSelectAllTxt').textContent = 'Chọn tất cả'+((RQF.ch||RQF.q) ? ' ('+can+' dòng đang lọc)' : ' ('+can+')');
+    $('reqBulkCount').textContent = n + ' mục đã chọn';
+    $('reqBulkApproveBtn').disabled = !n;
+    all.checked = can > 0 && n === can; all.indeterminate = n > 0 && n < can;
+  }
+  function bindReqTable_(){
+    if(!$('reqApproveList')) return;
+    $('reqChannel').addEventListener('change', function(){ reqFilter_(this.value, RQF.q); });
+    $('reqQ').addEventListener('input', function(){ reqFilter_(RQF.ch, this.value.trim()); });
+    $('reqApproveList').addEventListener('click', function(e){
+      var t = e.target.closest('button'); if(!t) return;
+      if(t.id === 'reqClear'){ $('reqQ').value = ''; reqFilter_('', ''); }
+      else if(t.hasAttribute('data-approve')) approveReq(t.getAttribute('data-approve'));
+      else if(t.hasAttribute('data-reject')) rejectReq(t.getAttribute('data-reject'));
+      else if(t.hasAttribute('data-reqdel')) removeShift(t.getAttribute('data-reqdel'));
+    });
+    $('reqApproveList').addEventListener('change', function(e){
+      var c = e.target; if(!c.classList.contains('req-bulk-cb')) return;
+      if(c.checked) RQF.sel[c.value] = 1; else delete RQF.sel[c.value];
+      c.closest('tr').classList.toggle('on', c.checked); reqBulkSync_();
+    });
+    $('reqSelectAll').addEventListener('change', function(){
+      var on = this.checked;
+      reqVisible_(reqPending_()).forEach(function(q){ if(!q.canApprove) return; if(on) RQF.sel[q.id] = 1; else delete RQF.sel[q.id]; });
+      renderApprovals();
+    });
+    $('reqBulkApproveBtn').addEventListener('click', function(){
+      var L = reqPicked_(); if(!L.length) return;
+      var xin = L.filter(function(q){ return q.shift && wantsDelete_(q); }).length, by = {};
+      L.forEach(function(q){ by[q.channel] = (by[q.channel]||0) + 1; });
+      confirmDialog('Duyệt '+L.length+' yêu cầu đã chọn? Dữ liệu các ca sẽ được cập nhật.\n'+Object.keys(by).map(function(c){ return c+': '+by[c]; }).join(' · ')
+        +(xin?'\n\n⚠ Có '+xin+' yêu cầu xin xoá ca. Duyệt hàng loạt không xoá ca, bạn cần bấm Xoá ca ở từng yêu cầu đó.':''), function(){
+        bulkApproveRequests(L.map(function(q){ return q.id; }));
+      });
+    });
+  }
+  /** Server đã nhận: bỏ dòng khỏi bảng ngay, không đợi tải lại toàn bộ ca. */
+  function reqDone_(id, status){ (state.requests||[]).forEach(function(q){ if(q.id===id) q.status = status; }); renderApprovals(); }
   function bulkApproveRequests(ids){
     overlay(true);
     var i = 0, okCount = 0, failCount = 0;
@@ -593,13 +635,14 @@
       if(i >= ids.length){
         overlay(false);
         toast('✓ Đã duyệt '+okCount+'/'+ids.length+' yêu cầu.'+(failCount ? (' Lỗi '+failCount+'.') : ''));
+        renderApprovals();
         loadShifts();
         return;
       }
       var id = ids[i++];
       approveOne_(id, function(res){
           if(authGate(res)) { overlay(false); return; }
-          if(res && res.success) okCount++; else failCount++;
+          if(res && res.success){ okCount++; (state.requests||[]).forEach(function(q){ if(q.id===id) q.status = 'da_duyet'; }); } else failCount++;
           next();
         }, function(){ failCount++; next(); });
     }
@@ -645,6 +688,7 @@
         if(authGate(res)) return;
         if(!res || !res.success){ toast((res && res.error) || 'Duyệt thất bại.', true); if(dc) loadShifts(); return; }
         toast('Đã duyệt yêu cầu.');
+        reqDone_(id, 'da_duyet');
         loadShifts();
       }, function(err){ onFailure(err); if(dc) loadShifts(); });
     });
@@ -668,6 +712,7 @@
       if(authGate(res)) return;
       if(!res || !res.success){ toast((res && res.error) || 'Từ chối thất bại.', true); return; }
       toast('Đã từ chối yêu cầu.');
+      reqDone_(id, 'tu_choi');
       loadRequests();
     }).withFailureHandler(onFailure).rejectRequest(AUTH.token, id, reason);
   }
@@ -4782,6 +4827,7 @@
     if($('payCalcBtn')) $('payCalcBtn').addEventListener('click', function(){ updateAndCalc(); });
     if($('payExportBtn')) $('payExportBtn').addEventListener('click', exportPayrollXlsxUI);
     if($('payLockBtn')) $('payLockBtn').addEventListener('click', lockPayrollMonthUI);
+    bindReqTable_();
     if($('ovStaffPos')) $('ovStaffPos').addEventListener('click', function(e){ var b = e.target.closest('[data-pos]'); if(b){ OVS.pos = b.getAttribute('data-pos'); renderOvStaff_(); } });
     if($('ovStaffQ')) $('ovStaffQ').addEventListener('input', function(){ OVS.q = this.value.trim(); renderOvStaff_(); });
     if($('payChannelFilterBtn')) $('payChannelFilterBtn').addEventListener('click', function(e){

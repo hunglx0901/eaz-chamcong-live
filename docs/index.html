@@ -269,14 +269,6 @@
     .req-bulk-approve-btn:hover:not(:disabled) { background:#047857; }
     .req-bulk-approve-btn:active:not(:disabled) { transform:scale(.97); }
     .req-bulk-approve-btn:disabled { background:#d1d5db; color:#6b7280; cursor:not-allowed; }
-    .req-item-cb {
-      display:flex; align-items:flex-start; gap:10px;
-    }
-    .req-item-cb input {
-      width:18px; height:18px; cursor:pointer; accent-color:#2563eb;
-      margin-top:2px; flex-shrink:0;
-    }
-    .req-item-body { flex:1; min-width:0; }
 
     /* ==== TIKTOK LIVE DATA - DANH SÁCH KÊNH ==== */
     .tt-chan-row {
@@ -451,11 +443,15 @@
 
     <!-- YÊU CẦU CHỜ DUYỆT (Owner/Lead) -->
     <div class="card req-approve-wrap" id="reqApproveCard" style="display:none;">
-      <div class="card-head"><h2>⏳ Yêu cầu chờ duyệt <span class="req-count" id="reqApproveCount">0</span></h2></div>
+      <div class="rq-head">
+        <h2>⏳ Yêu cầu chờ duyệt <span class="req-count" id="reqApproveCount">0</span></h2>
+        <select id="reqChannel" aria-label="Lọc yêu cầu theo kênh"><option value="">Tất cả kênh</option></select>
+        <input type="search" id="reqQ" placeholder="Tìm tên hoặc mã ca…" aria-label="Tìm yêu cầu theo tên nhân sự hoặc mã ca" autocomplete="off">
+      </div>
       <div class="req-bulk-toolbar" id="reqBulkToolbar" style="display:none;">
-        <label class="req-bulk-selectall"><input type="checkbox" id="reqSelectAll"> Chọn tất cả</label>
+        <label class="req-bulk-selectall"><input type="checkbox" id="reqSelectAll"> <span id="reqSelectAllTxt">Chọn tất cả</span></label>
         <span class="req-bulk-count" id="reqBulkCount">0 mục đã chọn</span>
-        <button class="req-bulk-approve-btn" id="reqBulkApproveBtn" disabled>✓ Duyệt các mục đã chọn</button>
+        <button type="button" class="req-bulk-approve-btn" id="reqBulkApproveBtn" disabled>✓ Duyệt các mục đã chọn</button>
       </div>
       <div id="reqApproveList"></div>
     </div>
