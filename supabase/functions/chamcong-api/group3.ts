@@ -476,6 +476,7 @@ export async function moChotLuongThang(token: string, month: string, reason: str
 /* ---------- lương cứng ---------- */
 export async function listLuongCungStaff(token: string) {
   const auth = await verifyToken(token); if (!auth) return authErr();
+  if (auth.role !== "owner") return denyErr();
   try {
     const r = await sql`select ten, vai_tro, ghi_chu, trang_thai, tao_luc from chamcong.nhan_su_luong_cung`;
     const list = r.filter((x: any) => x.ten).map((x: any) => ({ name: String(x.ten).trim(), role: String(x.vai_tro || ""), note: String(x.ghi_chu || ""), status: String(x.trang_thai || "active"), createdAt: String(x.tao_luc || "") }))
@@ -520,6 +521,7 @@ export async function deleteLuongCungStaff(token: string, name: string) {
 }
 export async function getLuongCungByMonth(token: string, month: string) {
   const auth = await verifyToken(token); if (!auth) return authErr();
+  if (auth.role !== "owner") return denyErr();
   month = String(month || "").trim(); if (!MONTH_RE.test(month)) return fail("Tháng không hợp lệ.");
   try {
     const r = await sql`select ten, kenh, so_tien, ghi_chu from chamcong.luong_cung_thang where thang=${month} order by ctid`;

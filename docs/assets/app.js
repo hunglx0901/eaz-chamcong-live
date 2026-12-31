@@ -1220,11 +1220,10 @@
   // Kiểm tra 1 ngày có nằm trong kỳ không (dùng chung cho mọi tab).
   function dateInPeriod(dateStr, period, fromStr, toStr){
     if(period === 'all') return true;
-    var now = new Date(); now.setHours(0,0,0,0);
-    var d = new Date(dateStr + 'T00:00:00');
-    if(period === 'today') return dateStr === now.toISOString().slice(0,10);
-    if(period === 'week'){ var s = new Date(now); s.setDate(now.getDate() - ((now.getDay()+6)%7)); return d >= s; }
-    if(period === 'month') return dateStr.slice(0,7) === now.toISOString().slice(0,7);
+    var today = todayVN_(); // ngày theo giờ Việt Nam, so bằng chữ YYYY-MM-DD để không lệch múi giờ
+    if(period === 'today') return dateStr === today;
+    if(period === 'week') return dateStr >= addDays_(today, -((new Date(today+'T00:00:00Z').getUTCDay()+6)%7)); // từ thứ Hai
+    if(period === 'month') return dateStr.slice(0,7) === today.slice(0,7);
     if(period === 'custom'){
       var ok = true;
       if(fromStr) ok = ok && dateStr >= fromStr;
@@ -4081,7 +4080,7 @@
     } else parts.push('tat-ca');
     if(chFil) parts.push(chFil.replace(/\s+/g,'-'));
     if(nmFil) parts.push(nmFil.replace(/\s+/g,'-'));
-    var fname = parts.join('_') + '_xuat-' + new Date().toISOString().slice(0,10).replace(/-/g,'') + '.xlsx';
+    var fname = parts.join('_') + '_xuat-' + todayVN_().replace(/-/g,'') + '.xlsx';
     // Loại bỏ ký tự không hợp lệ trên tên file
     fname = fname.replace(/[\/\\:*?"<>|]/g, '');
 
@@ -4800,7 +4799,7 @@
 
   /* ----------------- Khởi tạo ----------------- */
   window.addEventListener('DOMContentLoaded', function(){
-    $('f_date').value = new Date().toISOString().slice(0,10);
+    $('f_date').value = todayVN_();
     tickClock(); setInterval(tickClock, 1000);
 
     $('f_start').addEventListener('input', updateDuration);

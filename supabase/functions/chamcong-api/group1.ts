@@ -264,10 +264,9 @@ function validate(rec: any): string {
 
 export async function addShift(token: string, rec: any) {
   const auth = await verifyToken(token); if (!auth) return authErr();
-  if (auth.role === "admin") return denyErr();
+  if (auth.role !== "owner" && auth.role !== "lead") return denyErr(); // nhân viên chỉ tạo ca bằng check-in có ảnh
   rec = rec || {};
   if (auth.role === "lead" && !leadHasChannel(auth, rec.channel)) return denyErr();
-  if (auth.role === "staff") rec.name = auth.staff;
   const err = validate(rec); if (err) return fail(err);
   const id = crypto.randomUUID();
   const hours = computeHours(rec.start, rec.end), gs = num(rec.gmvStart), ge = num(rec.gmvEnd);
